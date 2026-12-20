@@ -856,10 +856,10 @@ index 0000000..fab4cdf
 +}
 diff --git a/src/S10_sdk_deploy/driver_build/typed_receiver.hpp b/src/S10_sdk_deploy/driver_build/typed_receiver.hpp
 new file mode 100644
-index 0000000..c791c8a
+index 0000000..dc66e46
 --- /dev/null
 +++ b/src/S10_sdk_deploy/driver_build/typed_receiver.hpp
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,104 @@
 +#pragma once
 +#include <rclcpp/version.h>
 +#if RCLCPP_VERSION_MAJOR != 28 || defined(S10_STOCK_CALLBACKS)
@@ -894,6 +894,21 @@ index 0000000..c791c8a
 +                 const rclcpp::SubscriptionOptions& options = rclcpp::SubscriptionOptions());
 +    std::shared_ptr<ReceiverStats> stats_;
 +    void record(const rclcpp::MessageInfo& info, std::int64_t ns);
++    using Wire = std::shared_ptr<rclcpp::SerializedMessage>;
++    using Info = rclcpp::MessageInfo;
++    [[noreturn]] static void unsupported() {
++        throw rclcpp::exceptions::UnimplementedError("Dynamic data is unavailable on a typed subscription");
++    }
++public:
++    void return_message(std::shared_ptr<void>& ptr) override { ptr.reset(); }
++    Wire create_serialized_message() override { return std::make_shared<rclcpp::SerializedMessage>(); }
++    void return_serialized_message(Wire& ptr) override { ptr.reset(); }
++    dyn::DynamicMessageType::SharedPtr get_shared_dynamic_message_type() override { unsupported(); }
++    dyn::DynamicMessage::SharedPtr get_shared_dynamic_message() override { unsupported(); }
++    dyn::DynamicSerializationSupport::SharedPtr get_shared_dynamic_serialization_support() override { unsupported(); }
++    dyn::DynamicMessage::SharedPtr create_dynamic_message() override { unsupported(); }
++    void return_dynamic_message(dyn::DynamicMessage::SharedPtr&) override { unsupported(); }
++    void handle_dynamic_message(const dyn::DynamicMessage::SharedPtr&,const Info& info) override { unsupported(); }
 +};
 +void check_receiver_options(rclcpp::Node& node);
 +void attach_receiver(rclcpp::Node& node, const std::shared_ptr<rclcpp::SubscriptionBase>& sub);
@@ -914,20 +929,12 @@ index 0000000..c791c8a
 +        callback_(std::move(message));
 +        record(info, ns);
 +    }
-+    using Wire = std::shared_ptr<rclcpp::SerializedMessage>;
-+    using Info = rclcpp::MessageInfo;
-+    [[noreturn]] static void unsupported() {
-+        throw rclcpp::exceptions::UnimplementedError("Dynamic data is unavailable on a typed subscription");
-+    }
 +public:
 +    TypedReceiver(rclcpp::Node& node, const std::string& topic, const rclcpp::QoS& qos,
 +                  Callback cb)
 +        : ReceiverBase(node, rclcpp::get_message_type_support_handle<T>(), topic, qos),
 +          callback_(std::move(cb)) {}
 +    std::shared_ptr<void> create_message() override { return std::make_shared<T>(); }
-+    void return_message(std::shared_ptr<void>& ptr) override { ptr.reset(); }
-+    Wire create_serialized_message() override { return std::make_shared<rclcpp::SerializedMessage>(); }
-+    void return_serialized_message(Wire& ptr) override { ptr.reset(); }
 +    void handle_message(std::shared_ptr<void>& msg, const Info& info) override {
 +        dispatch(std::static_pointer_cast<T>(msg),info);
 +    }
@@ -946,12 +953,6 @@ index 0000000..c791c8a
 +        };
 +        dispatch(std::shared_ptr<T>(static_cast<T*>(raw),std::move(release)),info);
 +    }
-+    dyn::DynamicMessageType::SharedPtr get_shared_dynamic_message_type() override { unsupported(); }
-+    dyn::DynamicMessage::SharedPtr get_shared_dynamic_message() override { unsupported(); }
-+    dyn::DynamicSerializationSupport::SharedPtr get_shared_dynamic_serialization_support() override { unsupported(); }
-+    dyn::DynamicMessage::SharedPtr create_dynamic_message() override { unsupported(); }
-+    void return_dynamic_message(dyn::DynamicMessage::SharedPtr&) override { unsupported(); }
-+    void handle_dynamic_message(const dyn::DynamicMessage::SharedPtr&,const Info& info) override { unsupported(); }
 +};
 +template<class T,class Callback>
 +std::shared_ptr<rclcpp::SubscriptionBase> receive(const std::shared_ptr<rclcpp::Node>& node,
@@ -1958,7 +1959,7 @@ index dc8ed52..2b818c4 100644
                  ri_ptr_->RefreshRobotData();
  
 diff --git a/src/drdds/CMakeLists.txt b/src/drdds/CMakeLists.txt
-index e9b9e23..410c80e 100755
+index e9b9e23..ec612b2 100755
 --- a/src/drdds/CMakeLists.txt
 +++ b/src/drdds/CMakeLists.txt
 @@ -1,6 +1,26 @@
@@ -2030,7 +2031,7 @@ index e9b9e23..410c80e 100755
  find_package(rosidl_default_generators REQUIRED)
  find_package(geometry_msgs REQUIRED)
  find_package(std_msgs REQUIRED)
-@@ -31,12 +85,308 @@ list(TRANSFORM MSG_FILES PREPEND "msg/")
+@@ -31,12 +85,329 @@ list(TRANSFORM MSG_FILES PREPEND "msg/")
  file(GLOB_RECURSE SRV_FILES RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/srv" "srv/*.srv")
  list(TRANSFORM SRV_FILES PREPEND "srv/")
  
@@ -2122,6 +2123,7 @@ index e9b9e23..410c80e 100755
 +if(DEFINED _drdds_extensions)
 +  set(AMENT_EXTENSIONS_rosidl_generate_idl_interfaces "${_drdds_extensions}")
 +  unset(_drdds_extensions)
++  option(DRDDS_ISOLATE_TYPESUPPORT_RULE "Keep one owner for Make's multi-output ROSIDL rule" ON)
 +  foreach(_lane IN ITEMS all cpp)
 +    foreach(_key IN ITEMS OUTPUT DEPENDS COMMAND TARGETS)
 +      get_property(_${_key} DIRECTORY PROPERTY DRDDS_${_lane}_${_key})
@@ -2132,13 +2134,33 @@ index e9b9e23..410c80e 100755
 +    list(REMOVE_DUPLICATES _DEPENDS)
 +    set(_runner "${CMAKE_CURRENT_SOURCE_DIR}/s10-gen/batch.py")
 +    set(_batch "${PROJECT_NAME}_typesupport_codegen_${_lane}")
-+    add_custom_command(
-+      OUTPUT ${_OUTPUT}
-+      COMMAND Python3::Interpreter "${_runner}" ${_COMMAND}
-+      DEPENDS "${_runner}" ${_DEPENDS}
-+      COMMENT "Generating ROSIDL typesupport (${_lane})"
-+      VERBATIM)
-+    add_custom_target("${_batch}" DEPENDS ${_OUTPUT})
++    # In Unix Makefiles, a multi-output rule in the same directory as
++    # its consumers is copied into each of their recursive build scripts.
++    # Keep the existing target graph, but let only the producer own the rule.
++    set(_drdds_single_owner OFF)
++    if(DRDDS_ISOLATE_TYPESUPPORT_RULE AND CMAKE_GENERATOR STREQUAL "Unix Makefiles"
++       AND CMAKE_VERSION VERSION_GREATER_EQUAL "3.22")
++      set(_drdds_single_owner ON)
++      foreach(_drdds_path IN LISTS _OUTPUT _DEPENDS)
++        if(NOT IS_ABSOLUTE "${_drdds_path}" AND NOT TARGET "${_drdds_path}")
++          set(_drdds_single_owner OFF)
++        endif()
++      endforeach()
++    endif()
++    if(_drdds_single_owner)
++      set(_drdds_workdir "${CMAKE_CURRENT_BINARY_DIR}")
++      add_subdirectory(s10-gen/typesupport-rule "drdds_tools/rule_${_lane}")
++      unset(_drdds_workdir)
++    else()
++      add_custom_command(
++        OUTPUT ${_OUTPUT}
++        COMMAND Python3::Interpreter "${_runner}" ${_COMMAND}
++        DEPENDS "${_runner}" ${_DEPENDS}
++        COMMENT "Generating ROSIDL typesupport (${_lane})"
++        VERBATIM)
++      add_custom_target("${_batch}" DEPENDS ${_OUTPUT})
++    endif()
++    unset(_drdds_single_owner)
 +    add_dependencies("${_batch}" "${PROJECT_NAME}__rosidl_generator_type_description")
 +    foreach(_target IN LISTS _TARGETS)
 +      add_dependencies("${_target}" "${_batch}")
@@ -2663,6 +2685,23 @@ index 0000000..7edadf1
 +  unset(_drdds_saved_path)
 +  include("${ament_cmake_core_DIR}/core/normalize_path.cmake")
 +endif()
+diff --git a/src/drdds/s10-gen/typesupport-rule/CMakeLists.txt b/src/drdds/s10-gen/typesupport-rule/CMakeLists.txt
+new file mode 100644
+index 0000000..3c7e7ee
+--- /dev/null
++++ b/src/drdds/s10-gen/typesupport-rule/CMakeLists.txt
+@@ -0,0 +1,11 @@
++# All input/output paths and Python entry points are supplied by drdds.
++# Preserve every output in the rule, including secondary generated headers,
++# so an incremental build can repair missing files without relying on a stamp.
++add_custom_command(
++  OUTPUT ${_OUTPUT}
++  COMMAND Python3::Interpreter "${_runner}" ${_COMMAND}
++  DEPENDS "${_runner}" ${_DEPENDS}
++  WORKING_DIRECTORY "${_drdds_workdir}"
++  COMMENT "Generating ROSIDL typesupport (${_lane})"
++  VERBATIM)
++add_custom_target("${_batch}" DEPENDS ${_OUTPUT})
 diff --git a/src/drdds/slots.py b/src/drdds/slots.py
 new file mode 100644
 index 0000000..70fd929

@@ -8,7 +8,13 @@ if not __debug__ or not Path('/.dockerenv').exists() or {p.name for p in Path('/
 ref,opt,wire,out=map(lambda x:Path(x).resolve(),sys.argv[1:])
 out.mkdir()
 sample=json.loads((wire/'ref.json').read_text())
-assert sample==json.loads((wire/'opt.json').read_text()) and len(sample)==66
+second=json.loads((wire/'opt.json').read_text())
+assert set(sample)==set(second) and len(sample)==66
+print('Python raw byte-equal',sum(sample[k]==second[k] for k in sample),'of 66 before checking alignment')
+# Keep the original fixtures. Both sets must match on all decoded fields.
+py=Path(__file__).resolve().with_name('wire10.py')
+for space,fixture in [(ref,'opt.json'),(opt,'ref.json')]:
+    sp.run(['bash','-c','source install/setup.bash && python3 "$1" check "$2"','wire',py,wire/fixture],cwd=space,check=True)
 keys=sorted(sample)
 headers=set()
 program=[]
@@ -43,13 +49,15 @@ void cycle(std::string name) {
     T value;
     adapter.deserialize_message(&raw,&value);
     // Initialize test storage to distinguish data from untouched CDR alignment bytes.
+    for (int seed : {0, 255}) {
     rclcpp::SerializedMessage result(static_cast<size_t>(n)+256);
     auto& storage=result.get_rcl_serialized_message();
-    std::memset(storage.buffer,0,storage.buffer_capacity);
+    std::memset(storage.buffer,seed,storage.buffer_capacity);
     adapter.serialize_message(&value,&result);
     const auto& buf=result.get_rcl_serialized_message();
-    std::ofstream dest(name+".out",std::ios::binary);
+    std::ofstream dest(name+(seed?".ff":".out"),std::ios::binary);
     if(!dest.write(reinterpret_cast<const char*>(buf.buffer),buf.buffer_length)) throw std::runtime_error(name);
+    }
 }
 int main(){
 '''+ '\n'.join(program)+'\n}\n')
@@ -64,7 +72,16 @@ for w,other,tuned in [(ref,opt,False),(opt,ref,True)]:
     sp.run([compiler,*flags,'-I'+str(include),*extras,src,'-o',exe,*libs],cwd=build,check=True)
     env=dict(os.environ,RMW_IMPLEMENTATION='rmw_fastrtps_cpp')
     env['LD_LIBRARY_PATH']=str(w/'install/drdds/lib')+':'+env.get('LD_LIBRARY_PATH','')
-    sp.run([exe],cwd=out,env=env,check=True,timeout=25)
+    zero_and_ff=[]
+    for fixture in (sample,second):
+        for i,k in enumerate(keys):
+            (out/(str(i)+'.cdr')).write_bytes(base64.b64decode(fixture[k],validate=True))
+        sp.run([exe],cwd=out,env=env,check=True,timeout=25)
+        zero_and_ff.append({k:tuple((out/(str(i)+suffix)).read_bytes()
+                                      for suffix in ('.out','.ff')) for i,k in enumerate(keys)})
+    assert zero_and_ff[0]==zero_and_ff[1], 'decoding altered C++ serialization'
+    filled={k:base64.b64encode(pair[1]).decode() for k,pair in zero_and_ff[0].items()}
+    (out/(w.name+'.ff.json')).write_text(json.dumps(filled,sort_keys=True))
     result={k:base64.b64encode((out/(str(i)+'.out')).read_bytes()).decode() for i,k in enumerate(keys)}
     fn=out/(w.name+'.json')
     fn.write_text(json.dumps(result,sort_keys=True))
@@ -75,3 +92,33 @@ for w,other,tuned in [(ref,opt,False),(opt,ref,True)]:
 original,updated=[json.loads((out/(w.name+'.json')).read_text()) for w in (ref,opt)]
 assert original==updated
 print('PASS 66/66 C++ original and V13 payloads byte-identical with initialized buffers')
+
+left_ff,right_ff=[json.loads((out/(w.name+'.ff.json')).read_text()) for w in (ref,opt)]
+assert left_ff==right_ff, '0xff initialized C++ streams differ'
+def compare(zero,filled,a,b):
+    assert len(zero)==len(filled)==len(a)==len(b)
+    pad=[]
+    residue=[]
+    for i,(x,y,orig,cand) in enumerate(zip(zero,filled,a,b,strict=True)):
+        if x==y:
+            assert x==orig==cand, ('different written CDR byte',i,x,y,orig,cand)
+        else:
+            # The serializer left the prefill untouched on both runs.
+            assert i>=4 and (x,y)==(0,255),('unexpected fill change',i,x,y)
+            pad.append(i)
+            if orig!=cand:residue.append(i)
+    return dict(untouched=pad,python_delta=residue)
+proof={}
+for key in keys:
+    vals=[base64.b64decode(d[key],validate=True) for d in [original,left_ff,sample,second]]
+    proof[key]=compare(*vals)
+    if proof[key]['python_delta']: print('CDR_FILL_ONLY',key,proof[key]['python_delta'])
+# Negative control: changing a written byte must never be accepted.
+damaged=bytearray(vals[-1])
+pos=next(j for j in range(4,len(damaged)) if vals[0][j]==vals[1][j])
+damaged[pos]^=1
+try:compare(*vals[:3],damaged)
+except AssertionError:pass
+else:raise RuntimeError('corruption not detected')
+(out/'alignment.json').write_text(json.dumps(proof,sort_keys=True))
+print('PASS CDR both C++ serializers and both Python fixtures agree at every written byte; changed payload rejected')
