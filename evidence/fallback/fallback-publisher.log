@@ -1,0 +1,6 @@
+BUILD private test ref1
+PASS private remap, one synthetic frame, payload equality, publisher teardown
+Testing installed core archive
+BUILD private test fallback8
+PASS private remap, one synthetic frame, payload equality, publisher teardown
+PASS original and parallel publisher checks

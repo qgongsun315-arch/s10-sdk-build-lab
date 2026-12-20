@@ -1,0 +1,7 @@
+be4dbff787d0d0abf9d08a4beedb9fdcbfba21b1d4de8f56e62f874952cbd6c5  /exp/suite/opt1/replay/factory.txt
+PASS compiled factory and gains objects: outputs match original
+JSON Parse Error: [json.exception.parse_error.101] parse error at line 1, column 2: syntax error while parsing object key - unexpected end of input; expected string literal
+JSON Logic Error: No PatrolDevice
+JSON Logic Error: No Items
+JSON Logic Error: Type/Command not Int
+PASS controller JSON: 1 valid payload, 4 rejected as expected

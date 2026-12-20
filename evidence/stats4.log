@@ -1,0 +1,12 @@
+BUILD private test ref1
+enabled=0 statistics publishers before=0 after=0
+PASS statistics=0 depth=10 payloads=1
+enabled=1 statistics publishers before=1 after=2
+PASS statistics=1 depth=10 payloads=1
+Testing installed core archive
+BUILD private test opt1
+enabled=0 statistics publishers before=0 after=0
+PASS statistics=0 depth=10 payloads=1
+enabled=1 statistics publishers before=1 after=2
+PASS statistics=1 depth=10 payloads=1
+PASS statistics defaults and opt-in

@@ -17,6 +17,7 @@ python3 summary.py
 python3 audit.py runA runB --json audit.json
 python3 inputs.py runA runB inputs.json
 python3 generated.py runA runB generated.json
+python3 ast_parity.py runB syntax.json
 bash verify.sh runA runB
 python3 gain_cases.py runA runB
 bash extra.sh runA runB

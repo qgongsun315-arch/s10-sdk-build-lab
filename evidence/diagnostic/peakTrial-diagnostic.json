@@ -1,0 +1,18 @@
+{
+  "mode": "tuned",
+  "budget": 8,
+  "affinity": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+  ],
+  "measured": "observed GNU cc1 and cc1plus processes; diagnostics only",
+  "samples": 567,
+  "samples_with_compiler": 336,
+  "observed_peak": 8
+}

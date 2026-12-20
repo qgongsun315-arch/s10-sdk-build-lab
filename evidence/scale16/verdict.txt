@@ -1,0 +1,2 @@
+full: 30.133s -> 5.072s; ratio 16.83%; speedup 5.94x; allowed 6.027s; PASS
+inc: 21.685s -> 0.658s; ratio 3.03%; speedup 32.97x; allowed 2.169s; PASS

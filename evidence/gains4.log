@@ -1,0 +1,6 @@
+default stock 78fda00babd0ee86186bef8f752e914a1024b5eddafa1440fac7c2c2beb26e2d
+default tuned 78fda00babd0ee86186bef8f752e914a1024b5eddafa1440fac7c2c2beb26e2d
+PASS default 180 steps x 16 joints x 5 values
+distinct stock a7997cf43f56c542248205e3219a10646d4c385fb870669ae79641469fa846e8
+distinct tuned a7997cf43f56c542248205e3219a10646d4c385fb870669ae79641469fa846e8
+PASS distinct 180 steps x 16 joints x 5 values

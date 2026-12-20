@@ -1,0 +1,8 @@
+Starting >>> drdds
+Starting >>> s10_control_core
+Finished <<< drdds [4.56s]
+Finished <<< s10_control_core [4.57s]
+Starting >>> s10_sdk_deploy
+Finished <<< s10_sdk_deploy [0.54s]
+
+Summary: 3 packages finished [5.18s]

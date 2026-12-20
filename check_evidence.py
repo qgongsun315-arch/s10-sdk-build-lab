@@ -42,16 +42,22 @@ def check_bench(d,n,expected):
                 for k,v in data['original']['counts'].items():
                     assert data['candidate']['counts'][k]==v+(31 if k=='install' else 0)
     for idx in '123':
-        f=e/(f'generated{idx}.json' if expected==32 else f'genN{idx}.json')
+        f=e/(f'generated{idx}.json' if expected!=35 else f'genN{idx}.json')
         g=json.loads(read(f))
         assert g['n_control']==g['n_trial']==len(g['sha256'])==560 and not g['differences']
+    if n==16:
+        assert 'PASS original and parallel publisher checks' in read(e/'publisher4.log')
+        assert 'PASS original and split communication tests in isolation' in read(e/'transport4.log')
+        assert 'PASS compiled factory' in read(e/'extra4.log')
+        assert '180 x 16 x 5 values match exactly' in read(e/'verify4.log')
+        return
     stats=read(e/'stats4.log')
     assert all(stats.count(f'PASS statistics={i} depth=10 payloads=1')==2 for i in (0,1))
     assert read(e/'publisher4.log').count('PASS private remap, one synthetic frame, payload equality, publisher teardown')==2
     assert 'PASS original and split communication tests in isolation' in read(e/'transport4.log')
     extra=read(e/'extra4.log')
     assert 'PASS compiled factory' in extra and 'PASS controller JSON:' in extra
-    if expected!=32: return
+    if expected==35: return
     replay=read(e/'verify4.log')+read(e/'gains4.log')
     assert replay.count('22 ROS message/service payloads round-tripped')==2
     actions=list(e.glob('actions-*.txt'))
@@ -70,8 +76,38 @@ def check_bench(d,n,expected):
     print('PASS packaged evidence:',d.name)
 if __name__=='__main__':
     if not __debug__: sys.exit('Run with assertions enabled')
-    check_bench(base/'evidence',8,32)
+    check_bench(base/'evidence',8,29)
     if (base/'evidence/first-candidate').exists():
         check_bench(base/'evidence/first-candidate',8,35)
     assert hashlib.sha256((base/'evidence/actions-after.txt').read_bytes()).hexdigest() in read(base/'evidence/extra4.log')
     print('PASS timing records, compilation inputs, generated files, ROS, model replay and JSON')
+
+    for i in '123':
+        r=json.loads(read(base/'evidence'/f'syntax{i}.json'))
+        assert r['status']=='PASS' and len(r['files'])==21
+    assert read(base/'evidence/controller6.log').count('PASS 11 state/key cases')==2
+    print('PASS parser parity and gamepad state checks')
+
+    for i in '123':
+        curr=read(base/'evidence'/('opt'+i)/'full.log')
+        prev=read(base/'evidence/previous'/('old'+i)/'full.log')
+        assert 'warning:' not in curr and 'CMake Warning:' not in curr
+        assert 'warning:' not in prev
+    for tag in ['peakRef','peakTrial']:
+        record=json.loads(read(base/'evidence/diagnostic'/(tag+'-diagnostic.json')))
+        assert 0 < record['observed_peak'] <= record['budget']==8
+    print('PASS diagnostic logs and sampled compiler slots')
+
+    for i in '123':
+        info=json.loads(read(base/'evidence'/f'linked{i}.json'))
+        assert info['status']=='PASS'
+        assert info['link.txt']['identical'] and info['flags.make']['identical']
+        assert len(info['consumers'])==7 and all(x['link_occurrences']==1 for x in info['consumers'])
+    print('PASS compile flags and link membership')
+    check_bench(base/'evidence/scale16',16,29)
+    for i in '123':
+        folder=base/'evidence/scale16'
+        ast=json.loads(read(folder/f'syntax{i}.json'))
+        assert ast['status']=='PASS' and len(ast['files'])==21
+        assert 'warning:' not in read(folder/('opt'+i)/'full.log')
+    print('PASS additional 16-worker comparison')

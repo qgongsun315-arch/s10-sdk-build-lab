@@ -1,0 +1,40 @@
+{
+  "arch": "x86",
+  "distro": "jazzy",
+  "name": "ref2",
+  "mode": "stock",
+  "argv": [
+    "colcon",
+    "build",
+    "--packages-up-to",
+    "s10_sdk_deploy",
+    "--cmake-args",
+    "-DBUILD_PLATFORM=x86"
+  ],
+  "cpus": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+  ],
+  "flags": {
+    "CCACHE_DISABLE": "1",
+    "MAKEFLAGS": "-j8",
+    "CMAKE_BUILD_PARALLEL_LEVEL": "8"
+  },
+  "compiler": "g++ (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0",
+  "full": {
+    "seconds": 31.094817742999965,
+    "rl_sha256": "e9241c69c1cf64fb4177ea9a790cc21680c6dec2b9a20fa7dfce80034246023e",
+    "objects": 219
+  },
+  "inc": {
+    "seconds": 22.04123624800002,
+    "rl_sha256": "c08a9e5713f454b88ded9d1d9c76e61d892cf2a7ddbb4d52fa88ce90253cd545",
+    "objects": 1
+  }
+}

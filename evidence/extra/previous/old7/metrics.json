@@ -1,0 +1,40 @@
+{
+  "arch": "x86",
+  "distro": "jazzy",
+  "name": "old7",
+  "mode": "tuned",
+  "argv": [
+    "colcon",
+    "build",
+    "--packages-up-to",
+    "s10_sdk_deploy",
+    "--cmake-args",
+    "-DBUILD_PLATFORM=x86"
+  ],
+  "cpus": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+  ],
+  "flags": {
+    "CCACHE_DISABLE": "1",
+    "MAKEFLAGS": "-j8",
+    "CMAKE_BUILD_PARALLEL_LEVEL": "8"
+  },
+  "compiler": "g++ (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0",
+  "full": {
+    "seconds": 6.032203485999958,
+    "rl_sha256": "d7cbe4f3abd100579e2c8f839c79b5face49256adf80936084ffb2c0f76ce79c",
+    "objects": 28
+  },
+  "inc": {
+    "seconds": 0.6840691350000725,
+    "rl_sha256": "8be42617509a48406662eedefd7f0e59f2d42830e48357c0a93f677ca8a0fb2d",
+    "objects": 1
+  }
+}

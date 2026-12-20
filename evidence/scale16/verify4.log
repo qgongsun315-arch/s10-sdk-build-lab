@@ -1,0 +1,5 @@
+be4dbff787d0d0abf9d08a4beedb9fdcbfba21b1d4de8f56e62f874952cbd6c5  /exp/scale16/ref1/replay/actions.txt
+22 ROS message/service payloads round-tripped
+be4dbff787d0d0abf9d08a4beedb9fdcbfba21b1d4de8f56e62f874952cbd6c5  /exp/scale16/opt1/replay/actions.txt
+22 ROS message/service payloads round-tripped
+PASS: 180 x 16 x 5 values match exactly after edits. No real hardware test.

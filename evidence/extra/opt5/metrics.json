@@ -1,0 +1,40 @@
+{
+  "arch": "x86",
+  "distro": "jazzy",
+  "name": "opt5",
+  "mode": "tuned",
+  "argv": [
+    "colcon",
+    "build",
+    "--packages-up-to",
+    "s10_sdk_deploy",
+    "--cmake-args",
+    "-DBUILD_PLATFORM=x86"
+  ],
+  "cpus": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+  ],
+  "flags": {
+    "CCACHE_DISABLE": "1",
+    "MAKEFLAGS": "-j8",
+    "CMAKE_BUILD_PARALLEL_LEVEL": "8"
+  },
+  "compiler": "g++ (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0",
+  "full": {
+    "seconds": 5.294220898000049,
+    "rl_sha256": "54fcfb6281a967fccd9661414f93375a44808a3278e0117b10d4cf96a7966241",
+    "objects": 29
+  },
+  "inc": {
+    "seconds": 0.6460342730000548,
+    "rl_sha256": "f02fb5e1f5dcba11126517f2367251e47a3edf4fc400cf679ecebaddf5cc6100",
+    "objects": 1
+  }
+}
