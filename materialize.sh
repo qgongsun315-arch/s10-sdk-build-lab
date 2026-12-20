@@ -16,8 +16,9 @@ fi
 git -C "$repo" archive "$ref" src/S10_sdk_deploy src/drdds | tar -xf -
 git apply --check "$kit/S10-build.patch"
 git apply "$kit/S10-build.patch"
-cp "$kit/board.sh" "$kit/BUILD-V12.md" .
+cp "$kit/board-v14.sh" "$kit/BUILD-V14.md" .
 cp "$kit/LICENSE-upstream.txt" LICENSE
+chmod +x board-v14.sh
 test -s src/s10_control_core/CMakeLists.txt
 test -s src/S10_sdk_deploy/run_policy/policy_gains.inc
 echo "Ready to build in $dst"

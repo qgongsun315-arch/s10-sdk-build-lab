@@ -1,17 +1,110 @@
 diff --git a/src/S10_sdk_deploy/CMakeLists.txt b/src/S10_sdk_deploy/CMakeLists.txt
-index 0a60724..62d4d43 100644
+index 0a60724..676aa1d 100644
 --- a/src/S10_sdk_deploy/CMakeLists.txt
 +++ b/src/S10_sdk_deploy/CMakeLists.txt
-@@ -1,6 +1,7 @@
+@@ -1,6 +1,99 @@
  cmake_minimum_required(VERSION 3.10)
-+set(CMAKE_INSTALL_MESSAGE LAZY)
- 
+-
 -project(s10_sdk_deploy)
-+project(s10_sdk_deploy LANGUAGES CXX)
++set(CMAKE_INSTALL_MESSAGE LAZY)
++
++# Colcon configures this package after both siblings. A clean native
++# build has just performed *two* independent C++ and ABI identifications.
++# Only reuse matching same-build CMake metadata, never object files,
++# generated SDK sources, user-supplied compiler guesses or prior runs.
++option(S10_SHARE_CXX_PROBE "Reuse matching native sibling CMake compiler probes" ON)
++function(_s10_same_cxx_probe)
++  if(NOT S10_SHARE_CXX_PROBE OR NOT CMAKE_GENERATOR STREQUAL "Unix Makefiles"
++     OR NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_CROSSCOMPILING
++     OR NOT "$ENV{ROS_DISTRO}" STREQUAL "jazzy" OR NOT CMAKE_VERSION MATCHES "^3[.]28[.]"
++     OR DEFINED CMAKE_CXX_COMPILER OR DEFINED CMAKE_CXX_COMPILER_LAUNCHER
++     OR DEFINED CMAKE_CXX_COMPILER_TARGET OR DEFINED CMAKE_CXX_FLAGS
++     OR DEFINED CMAKE_TOOLCHAIN_FILE OR DEFINED CMAKE_SYSROOT
++     OR DEFINED ENV{CXX} OR DEFINED ENV{CXXFLAGS} OR DEFINED ENV{LDFLAGS}
++     OR DEFINED ENV{CMAKE_TOOLCHAIN_FILE} OR DEFINED ENV{CMAKE_CXX_COMPILER_LAUNCHER}
++     OR NOT CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR
++     OR NOT CMAKE_CURRENT_BINARY_DIR STREQUAL CMAKE_BINARY_DIR
++     OR EXISTS "${CMAKE_BINARY_DIR}/CMakeCache.txt")
++    return()
++  endif()
++  if(NOT ((BUILD_PLATFORM STREQUAL "x86" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
++       OR (BUILD_PLATFORM STREQUAL "arm" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64")))
++    return()
++  endif()
++  set(here "${CMAKE_BINARY_DIR}/CMakeFiles/${CMAKE_VERSION}")
++  if(EXISTS "${here}/CMakeCXXCompiler.cmake" OR NOT EXISTS "${here}/CMakeSystem.cmake")
++    return()
++  endif()
++  find_program(driver NAMES c++ NO_CACHE)
++  if(NOT driver STREQUAL "/usr/bin/c++")
++    return()
++  endif()
++  get_filename_component(build "${CMAKE_BINARY_DIR}" DIRECTORY)
++  get_filename_component(src "${CMAKE_SOURCE_DIR}" DIRECTORY)
++  file(SHA256 "${here}/CMakeSystem.cmake" host)
++  string(TIMESTAMP now "%s" UTC)
++  set(previous "")
++  foreach(pkg IN ITEMS drdds s10_control_core)
++    set(base "${build}/${pkg}")
++    set(dir "${base}/CMakeFiles/${CMAKE_VERSION}")
++    set(probe "${dir}/CMakeCXXCompiler.cmake")
++    if(NOT EXISTS "${base}/CMakeCache.txt" OR NOT EXISTS "${dir}/CMakeSystem.cmake"
++       OR NOT EXISTS "${probe}" OR IS_SYMLINK "${probe}")
++      return()
++    endif()
++    file(SHA256 "${dir}/CMakeSystem.cmake" system_digest)
++    file(SHA256 "${probe}" digest)
++    file(TIMESTAMP "${probe}" stamp "%s" UTC)
++    math(EXPR age "${now}-${stamp}")
++    if(NOT system_digest STREQUAL host OR age LESS 0 OR age GREATER 180
++       OR (previous AND NOT previous STREQUAL digest))
++      return()
++    endif()
++    file(STRINGS "${base}/CMakeCache.txt" settings REGEX "^CMAKE_")
++    foreach(expected IN ITEMS "CMAKE_CACHEFILE_DIR:INTERNAL=${base}"
++        "CMAKE_HOME_DIRECTORY:INTERNAL=${src}/${pkg}" "CMAKE_COMMAND:INTERNAL=${CMAKE_COMMAND}"
++        "CMAKE_GENERATOR:INTERNAL=${CMAKE_GENERATOR}" "CMAKE_CXX_COMPILER:FILEPATH=${driver}"
++        "CMAKE_CXX_FLAGS:STRING=" "CMAKE_EXE_LINKER_FLAGS:STRING="
++        "CMAKE_AR:FILEPATH=/usr/bin/ar" "CMAKE_LINKER:FILEPATH=/usr/bin/ld")
++      if(NOT expected IN_LIST settings)
++        return()
++      endif()
++    endforeach()
++    if(settings MATCHES "(^|;)CMAKE_(TOOLCHAIN_FILE|SYSROOT|CXX_COMPILER_LAUNCHER|CXX_COMPILER_TARGET):")
++      return()
++    endif()
++    set(previous "${digest}")
++  endforeach()
++  execute_process(COMMAND "${driver}" -dumpfullversion OUTPUT_VARIABLE gcc_version
++                  OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE rc)
++  if(NOT rc EQUAL 0 OR NOT gcc_version MATCHES "^13[.][0-9]+[.][0-9]+$")
++    return()
++  endif()
++  file(STRINGS "${probe}" properties REGEX "^set\\(CMAKE_CXX_COMPILER[^ ]* ")
++  foreach(expected IN ITEMS "set(CMAKE_CXX_COMPILER \"/usr/bin/c++\")"
++      "set(CMAKE_CXX_COMPILER_ID \"GNU\")" "set(CMAKE_CXX_COMPILER_VERSION \"${gcc_version}\")"
++      "set(CMAKE_CXX_COMPILER_WORKS TRUE)")
++    if(NOT expected IN_LIST properties)
++      return()
++    endif()
++  endforeach()
++  set(CMAKE_CXX_COMPILER "${driver}" CACHE FILEPATH "CXX compiler")
++  file(COPY_FILE "${probe}" "${here}/CMakeCXXCompiler.cmake")
++  message(STATUS "S10: using matching CMake C++ probes from drdds and s10_control_core")
++endfunction()
++
++if(S10_SHARE_CXX_PROBE AND CMAKE_VERSION MATCHES "^3[.]28[.]"
++   AND CMAKE_GENERATOR STREQUAL "Unix Makefiles" AND "$ENV{ROS_DISTRO}" STREQUAL "jazzy")
++  project(s10_sdk_deploy LANGUAGES NONE)
++  _s10_same_cxx_probe()
++  enable_language(CXX)
++else()
++  project(s10_sdk_deploy LANGUAGES CXX)
++endif()
  
  # 设置C++标准
  set(CMAKE_CXX_STANDARD 17)
-@@ -23,10 +24,26 @@ if(BUILD_PLATFORM STREQUAL "arm")
+@@ -23,10 +116,26 @@ if(BUILD_PLATFORM STREQUAL "arm")
  endif()
  
  # 查找依赖包
@@ -41,7 +134,7 @@ index 0a60724..62d4d43 100644
  
  set(THIRD_PARTY ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
  
-@@ -44,7 +61,7 @@ include_directories(
+@@ -44,7 +153,7 @@ include_directories(
  )
  
  # 子目录
@@ -50,7 +143,7 @@ index 0a60724..62d4d43 100644
  
  # 运行时路径设置
  set(CMAKE_EXE_LINKER_FLAGS "-Wl,--disable-new-dtags")
-@@ -57,21 +74,46 @@ set(CMAKE_INSTALL_RPATH
+@@ -57,21 +166,46 @@ set(CMAKE_INSTALL_RPATH
    ../lib/onnxruntime/
  )
  
@@ -105,7 +198,7 @@ index 0a60724..62d4d43 100644
      onnxruntime
      -lpthread
      -lm
-@@ -81,7 +123,7 @@ if(BUILD_PLATFORM STREQUAL "arm")
+@@ -81,7 +215,7 @@ if(BUILD_PLATFORM STREQUAL "arm")
    )
  else()
    target_link_libraries(rl_deploy
@@ -114,7 +207,7 @@ index 0a60724..62d4d43 100644
      onnxruntime
      -lpthread
      -lm
-@@ -92,8 +134,24 @@ else()
+@@ -92,8 +226,24 @@ else()
  endif()
  
  
@@ -249,10 +342,11 @@ index 0000000..0410ed6
 +}
 diff --git a/src/S10_sdk_deploy/driver_build/joint.cpp b/src/S10_sdk_deploy/driver_build/joint.cpp
 new file mode 100644
-index 0000000..57fca64
+index 0000000..c193443
 --- /dev/null
 +++ b/src/S10_sdk_deploy/driver_build/joint.cpp
-@@ -0,0 +1,13 @@
+@@ -0,0 +1,14 @@
++#include "hardware/feedback_qos.hpp"
 +#include "typed_receiver.hpp"
 +#include "sub_joint.hpp"
 +namespace qw::drivers {
@@ -260,9 +354,9 @@ index 0000000..57fca64
 +    const std::shared_ptr<rclcpp::Node>& node,
 +    std::function<void(drdds::msg::JointsData::SharedPtr)> callback) {
 +#if RCLCPP_VERSION_MAJOR == 28 && !defined(S10_STOCK_CALLBACKS)
-+    return receive<drdds::msg::JointsData>(node, "/JOINTS_DATA", 10, std::move(callback));
++    return receive<drdds::msg::JointsData>(node, "/JOINTS_DATA", feedback_qos(), std::move(callback));
 +#else
-+    return node->create_subscription<drdds::msg::JointsData>("/JOINTS_DATA", 10, std::move(callback));
++    return node->create_subscription<drdds::msg::JointsData>("/JOINTS_DATA", feedback_qos(), std::move(callback));
 +#endif
 +}
 +}
@@ -362,36 +456,62 @@ index 0000000..644afd6
 +#endif
 diff --git a/src/S10_sdk_deploy/driver_build/parse.cpp b/src/S10_sdk_deploy/driver_build/parse.cpp
 new file mode 100644
-index 0000000..92b261a
+index 0000000..845993d
 --- /dev/null
 +++ b/src/S10_sdk_deploy/driver_build/parse.cpp
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,69 @@
 +#include <iostream>
++#include <utility>
 +#include "json.hpp"
 +using json = nlohmann::json;
 +
 +namespace qw::drivers {
++static bool has_json_field(const json& obj, const char* name) {
++    return obj.contains(name);
++}
++
 +std::string dump_reply(const json& document) {
 +    return document.dump();
++}
++
++// The SDK always parses strict JSON text without a user callback.
++// The bundled 3.11.3 parse() otherwise instantiates *both* DOM builders.
++// Use that version's ordinary throwing DOM sink with its original lexer.
++// Keep public parse() for other versions, debug and custom diagnostics.
++static json parse_protocol_frame(const char* begin, const char* end) {
++#if NLOHMANN_JSON_VERSION_MAJOR == 3 && NLOHMANN_JSON_VERSION_MINOR == 11 && NLOHMANN_JSON_VERSION_PATCH == 3 && \
++    defined(NDEBUG) && !JSON_DIAGNOSTICS && !defined(JSON_NOEXCEPTION) && !defined(JSON_THROW_USER)
++    json result;
++    auto input = nlohmann::detail::input_adapter(begin, end);
++    nlohmann::detail::parser<json, decltype(input)> reader(std::move(input), nullptr, true, false);
++    nlohmann::detail::json_sax_dom_parser<json> sink(result, true);
++    // Strict EOF checking, exactly as for json::parse(first, last).
++    if (!reader.sax_parse(&sink, true) || sink.is_errored()) {
++        return json(json::value_t::discarded);
++    }
++    return result;
++#else
++    return json::parse(begin, end);
++#endif
 +}
 +
 +bool ParseJson(const char* buf, int len, json& document, int& type, int& command, json& items) {
 +    if (!buf || len == 0) return false;
 +
 +    try {
-+        document = json::parse(buf, buf + len);
++        document = parse_protocol_frame(buf, buf + len);
 +
-+        if (!document.is_object() || !document.contains("PatrolDevice"))
++        if (!document.is_object() || !has_json_field(document, "PatrolDevice"))
 +            throw std::runtime_error("No PatrolDevice");
 +
 +        json& root = document["PatrolDevice"];
 +        if (!root.is_object()) throw std::runtime_error("PatrolDevice not object");
 +
-+        if (!root.contains("Items")) throw std::runtime_error("No Items");
++        if (!has_json_field(root, "Items")) throw std::runtime_error("No Items");
 +
 +        items = root["Items"];
 +
-+        if (!root.contains("Type") || !root.contains("Command")) throw std::runtime_error("No Type/Command");
++        if (!has_json_field(root, "Type") || !has_json_field(root, "Command")) throw std::runtime_error("No Type/Command");
 +
 +        if (!root["Type"].is_number_integer() || !root["Command"].is_number_integer())
 +            throw std::runtime_error("Type/Command not Int");
@@ -652,10 +772,11 @@ index 0000000..7d64f44
 +}
 diff --git a/src/S10_sdk_deploy/driver_build/sensors.cpp b/src/S10_sdk_deploy/driver_build/sensors.cpp
 new file mode 100644
-index 0000000..aeebb5e
+index 0000000..66dcc97
 --- /dev/null
 +++ b/src/S10_sdk_deploy/driver_build/sensors.cpp
-@@ -0,0 +1,13 @@
+@@ -0,0 +1,14 @@
++#include "hardware/feedback_qos.hpp"
 +#include "typed_receiver.hpp"
 +#include "sub_sensors.hpp"
 +namespace qw::drivers {
@@ -663,9 +784,9 @@ index 0000000..aeebb5e
 +    const std::shared_ptr<rclcpp::Node>& node,
 +    std::function<void(drdds::msg::ImuData::SharedPtr)> callback) {
 +#if RCLCPP_VERSION_MAJOR == 28 && !defined(S10_STOCK_CALLBACKS)
-+    return receive<drdds::msg::ImuData>(node, "/IMU_DATA", 10, std::move(callback));
++    return receive<drdds::msg::ImuData>(node, "/IMU_DATA", feedback_qos(), std::move(callback));
 +#else
-+    return node->create_subscription<drdds::msg::ImuData>("/IMU_DATA", 10, std::move(callback));
++    return node->create_subscription<drdds::msg::ImuData>("/IMU_DATA", feedback_qos(), std::move(callback));
 +#endif
 +}
 +}
@@ -854,10 +975,10 @@ index 0000000..fab4cdf
 +}
 diff --git a/src/S10_sdk_deploy/driver_build/typed_receiver.hpp b/src/S10_sdk_deploy/driver_build/typed_receiver.hpp
 new file mode 100644
-index 0000000..8d8385a
+index 0000000..dc66e46
 --- /dev/null
 +++ b/src/S10_sdk_deploy/driver_build/typed_receiver.hpp
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,104 @@
 +#pragma once
 +#include <rclcpp/version.h>
 +#if RCLCPP_VERSION_MAJOR != 28 || defined(S10_STOCK_CALLBACKS)
@@ -892,6 +1013,21 @@ index 0000000..8d8385a
 +                 const rclcpp::SubscriptionOptions& options = rclcpp::SubscriptionOptions());
 +    std::shared_ptr<ReceiverStats> stats_;
 +    void record(const rclcpp::MessageInfo& info, std::int64_t ns);
++    using Wire = std::shared_ptr<rclcpp::SerializedMessage>;
++    using Info = rclcpp::MessageInfo;
++    [[noreturn]] static void unsupported() {
++        throw rclcpp::exceptions::UnimplementedError("Dynamic data is unavailable on a typed subscription");
++    }
++public:
++    void return_message(std::shared_ptr<void>& ptr) override { ptr.reset(); }
++    Wire create_serialized_message() override { return std::make_shared<rclcpp::SerializedMessage>(); }
++    void return_serialized_message(Wire& ptr) override { ptr.reset(); }
++    dyn::DynamicMessageType::SharedPtr get_shared_dynamic_message_type() override { unsupported(); }
++    dyn::DynamicMessage::SharedPtr get_shared_dynamic_message() override { unsupported(); }
++    dyn::DynamicSerializationSupport::SharedPtr get_shared_dynamic_serialization_support() override { unsupported(); }
++    dyn::DynamicMessage::SharedPtr create_dynamic_message() override { unsupported(); }
++    void return_dynamic_message(dyn::DynamicMessage::SharedPtr&) override { unsupported(); }
++    void handle_dynamic_message(const dyn::DynamicMessage::SharedPtr&,const Info& info) override { unsupported(); }
 +};
 +void check_receiver_options(rclcpp::Node& node);
 +void attach_receiver(rclcpp::Node& node, const std::shared_ptr<rclcpp::SubscriptionBase>& sub);
@@ -912,20 +1048,12 @@ index 0000000..8d8385a
 +        callback_(std::move(message));
 +        record(info, ns);
 +    }
-+    using Wire = std::shared_ptr<rclcpp::SerializedMessage>;
-+    using Info = rclcpp::MessageInfo;
-+    [[noreturn]] static void unsupported() {
-+        throw rclcpp::exceptions::UnimplementedError("Dynamic data is unavailable on a typed subscription");
-+    }
 +public:
 +    TypedReceiver(rclcpp::Node& node, const std::string& topic, const rclcpp::QoS& qos,
 +                  Callback cb)
 +        : ReceiverBase(node, rclcpp::get_message_type_support_handle<T>(), topic, qos),
 +          callback_(std::move(cb)) {}
 +    std::shared_ptr<void> create_message() override { return std::make_shared<T>(); }
-+    void return_message(std::shared_ptr<void>& ptr) override { ptr.reset(); }
-+    Wire create_serialized_message() override { return std::make_shared<rclcpp::SerializedMessage>(); }
-+    void return_serialized_message(Wire& ptr) override { ptr.reset(); }
 +    void handle_message(std::shared_ptr<void>& msg, const Info& info) override {
 +        dispatch(std::static_pointer_cast<T>(msg),info);
 +    }
@@ -944,18 +1072,12 @@ index 0000000..8d8385a
 +        };
 +        dispatch(std::shared_ptr<T>(static_cast<T*>(raw),std::move(release)),info);
 +    }
-+    dyn::DynamicMessageType::SharedPtr get_shared_dynamic_message_type() override { unsupported(); }
-+    dyn::DynamicMessage::SharedPtr get_shared_dynamic_message() override { unsupported(); }
-+    dyn::DynamicSerializationSupport::SharedPtr get_shared_dynamic_serialization_support() override { unsupported(); }
-+    dyn::DynamicMessage::SharedPtr create_dynamic_message() override { unsupported(); }
-+    void return_dynamic_message(dyn::DynamicMessage::SharedPtr&) override { unsupported(); }
-+    void handle_dynamic_message(const dyn::DynamicMessage::SharedPtr&,const Info& info) override { unsupported(); }
 +};
 +template<class T,class Callback>
 +std::shared_ptr<rclcpp::SubscriptionBase> receive(const std::shared_ptr<rclcpp::Node>& node,
-+                                                const char* name,size_t depth,Callback cb) {
++                                                const char* name,const rclcpp::QoS& qos,Callback cb) {
 +    check_receiver_options(*node);
-+    auto sub=std::make_shared<TypedReceiver<T>>(*node,name,rclcpp::QoS(depth),std::move(cb));
++    auto sub=std::make_shared<TypedReceiver<T>>(*node,name,qos,std::move(cb));
 +    attach_receiver(*node,sub);
 +    return sub;
 +}
@@ -1027,11 +1149,17 @@ index 0bf99ab..35f1e22 100644
  inline float NormalizeAngle(float angle) {
      float result = std::fmod(angle, 2 * M_PI);
 diff --git a/src/S10_sdk_deploy/interface/robot/hardware/dds_interface.hpp b/src/S10_sdk_deploy/interface/robot/hardware/dds_interface.hpp
-index fdee0c7..6c0d93a 100644
+index fdee0c7..814c670 100644
 --- a/src/S10_sdk_deploy/interface/robot/hardware/dds_interface.hpp
 +++ b/src/S10_sdk_deploy/interface/robot/hardware/dds_interface.hpp
-@@ -17,9 +17,21 @@
+@@ -15,11 +15,27 @@
+ #include "common_types.h"
+ #include "robot_interface.h"
  #include "dds_types.h"
++#include <utility>
++#ifndef S10_SPLIT_DRIVERS
++#include "feedback_qos.hpp"
++#endif
  
  #include "drdds/msg/joints_data.hpp"
 +#ifdef S10_SPLIT_DRIVERS
@@ -1052,7 +1180,7 @@ index fdee0c7..6c0d93a 100644
  
  using namespace dds;
  
-@@ -49,10 +61,27 @@ protected:
+@@ -49,10 +65,27 @@ protected:
      double time_stamp_;
      float remain_bat;
  
@@ -1080,7 +1208,7 @@ index fdee0c7..6c0d93a 100644
  
  
      bool IsDataUpdatedFinished() {
-@@ -73,7 +102,11 @@ protected:
+@@ -73,7 +106,11 @@ protected:
          while (!IsDataUpdatedFinished()) {
              ++cnt;
              this->RefreshRobotData();
@@ -1092,7 +1220,7 @@ index fdee0c7..6c0d93a 100644
              current_joint_pos = this->GetJointPosition();
  
              for (int i = 0; i < dof_num_; ++i) {
-@@ -124,13 +157,26 @@ public:
+@@ -124,13 +161,29 @@ public:
          joint_data_id_.resize(dof_num_);
          battery_data_.resize(BATTERY_DATA_SIZE);
  
@@ -1100,18 +1228,23 @@ index fdee0c7..6c0d93a 100644
 +        joint_cmd_pub_ = ::qw::drivers::make_joint_publisher(node_);
 +#else
          joint_cmd_pub_ = node_->create_publisher<drdds::msg::JointsDataCmd>("/JOINTS_CMD", 10);
+-        joint_data_sub_ = node_->create_subscription<drdds::msg::JointsData>("/JOINTS_DATA", 10,
 +#endif
 +#ifdef S10_SPLIT_DRIVERS
-+        joint_data_sub_ = ::qw::drivers::subscribe_joint(node_, std::bind(&DdsInterface::Handler, this, std::placeholders::_1));
++        joint_data_sub_ = ::qw::drivers::subscribe_joint(node_,
++            [this](drdds::msg::JointsData::SharedPtr message) { this->Handler(std::move(message)); });
 +#else
-         joint_data_sub_ = node_->create_subscription<drdds::msg::JointsData>("/JOINTS_DATA", 10,
++        joint_data_sub_ = node_->create_subscription<drdds::msg::JointsData>("/JOINTS_DATA", ::qw::drivers::feedback_qos(),
                                      std::bind(&DdsInterface::Handler, this,std::placeholders::_1));
+-        imu_data_sub_ = node_->create_subscription<drdds::msg::ImuData>("/IMU_DATA", 10,
 +#endif
 +#ifdef S10_SPLIT_DRIVERS
-+        imu_data_sub_ = ::qw::drivers::subscribe_sensors(node_, std::bind(&DdsInterface::HandlerIMU, this, std::placeholders::_1));
-+        health_data_sub_ = ::qw::drivers::subscribe_battery(node_, std::bind(&DdsInterface::HandlerHealth, this, std::placeholders::_1));
++        imu_data_sub_ = ::qw::drivers::subscribe_sensors(node_,
++            [this](drdds::msg::ImuData::SharedPtr message) { this->HandlerIMU(std::move(message)); });
++        health_data_sub_ = ::qw::drivers::subscribe_battery(node_,
++            [this](drdds::msg::BatteryData::SharedPtr message) { this->HandlerHealth(std::move(message)); });
 +#else
-         imu_data_sub_ = node_->create_subscription<drdds::msg::ImuData>("/IMU_DATA", 10,
++        imu_data_sub_ = node_->create_subscription<drdds::msg::ImuData>("/IMU_DATA", ::qw::drivers::feedback_qos(),
                                      std::bind(&DdsInterface::HandlerIMU, this, std::placeholders::_1));
          health_data_sub_ = node_->create_subscription<drdds::msg::BatteryData>("/BATTERY_DATA", 10,
                                      std::bind(&DdsInterface::HandlerHealth, this, std::placeholders::_1));
@@ -1119,7 +1252,7 @@ index fdee0c7..6c0d93a 100644
          
          sleep(1);
  
-@@ -199,7 +245,11 @@ public:
+@@ -199,7 +252,11 @@ public:
                  msg.data.joints_data[i].control_word = control_word[j];
              }
              std::cout << "ResetJointError publish!! \n" << std::endl;
@@ -1131,7 +1264,7 @@ index fdee0c7..6c0d93a 100644
              usleep(10 * 1000);
          }
      }
-@@ -218,7 +268,11 @@ public:
+@@ -218,7 +275,11 @@ public:
              msg.data.joints_data[i].control_word = kIndexMotorControl;
          }
          std::cout << "SetJointCommand publish!! \n" << std::endl;
@@ -1143,6 +1276,36 @@ index fdee0c7..6c0d93a 100644
      }
  
      virtual VecXf GetMotorTemperture() {
+diff --git a/src/S10_sdk_deploy/interface/robot/hardware/feedback_qos.hpp b/src/S10_sdk_deploy/interface/robot/hardware/feedback_qos.hpp
+new file mode 100644
+index 0000000..7e348a6
+--- /dev/null
++++ b/src/S10_sdk_deploy/interface/robot/hardware/feedback_qos.hpp
+@@ -0,0 +1,24 @@
++#pragma once
++
++#include <cstdlib>
++#include <cstring>
++#include <stdexcept>
++#include <rclcpp/qos.hpp>
++
++namespace qw::drivers {
++// Only JOINTS_DATA and IMU_DATA use this policy. The sensor streams can
++// originate from either best-effort hardware or a reliable simulator.
++// Keep the SDK's depth, durability, and command path unchanged.
++inline rclcpp::QoS feedback_qos() {
++    const char* profile = std::getenv("S10_SENSOR_QOS");
++    rclcpp::QoS qos(10);
++    if (!profile || !*profile || std::strcmp(profile, "best_effort") == 0) {
++        qos.best_effort();
++    } else if (std::strcmp(profile, "reliable") == 0) {
++        qos.reliable();
++    } else {
++        throw std::invalid_argument("S10_SENSOR_QOS must be reliable or best_effort");
++    }
++    return qos;
++}
++}  // namespace qw::drivers
 diff --git a/src/S10_sdk_deploy/interface/robot/hardware/s10_interface.hpp b/src/S10_sdk_deploy/interface/robot/hardware/s10_interface.hpp
 index 6a0e47f..ab37bc1 100644
 --- a/src/S10_sdk_deploy/interface/robot/hardware/s10_interface.hpp
@@ -1235,10 +1398,10 @@ index 7f2fc5e..ac589c0 100644
      }
      /**
 diff --git a/src/S10_sdk_deploy/interface/user_command/dds_command_interface.hpp b/src/S10_sdk_deploy/interface/user_command/dds_command_interface.hpp
-index 589e886..af18b92 100644
+index 589e886..955978b 100644
 --- a/src/S10_sdk_deploy/interface/user_command/dds_command_interface.hpp
 +++ b/src/S10_sdk_deploy/interface/user_command/dds_command_interface.hpp
-@@ -13,8 +13,20 @@
+@@ -13,14 +13,27 @@
  
  #include "user_command_interface.h"
  #include "drdds/msg/steer.hpp"
@@ -1259,7 +1422,14 @@ index 589e886..af18b92 100644
  
  #include <chrono>
  #include <cstring>
-@@ -28,9 +40,21 @@ using namespace types;
+ #include <iostream>
+ #include <mutex>
+ #include <string>
++#include <utility>
+ #include <unordered_map>
+ 
+ using namespace interface;
+@@ -28,14 +41,42 @@ using namespace types;
  
  class DdsCommandInterface : public UserCommandInterface {
  private:
@@ -1281,7 +1451,40 @@ index 589e886..af18b92 100644
  
      std::mutex cmd_mutex_;
  
-@@ -107,7 +131,11 @@ public:
+     // 按键名 → KeyCode 映射（与 gamepad_interface.hpp 保持一致，兼容 G20/G12）
+-    static std::unordered_map<std::string, KeyCode> keyMap;
++    static KeyCode decodeButton(const std::string& name) {
++        struct Binding { const char* label; KeyCode code; };
++        static constexpr Binding buttons[] = {
++            {"G20_KEY_L1", KeyCode::L1},
++            {"G20_KEY_L2", KeyCode::L2},
++            {"G20_KEY_R1", KeyCode::R1},
++            {"G20_KEY_R2", KeyCode::R2},
++            {"G12_KEY_C", KeyCode::L1},
++            {"G12_KEY_A", KeyCode::L2},
++            {"G12_KEY_B", KeyCode::R1},
++            {"G12_KEY_D", KeyCode::R2},
++        };
++        for (const auto& binding : buttons) {
++            if (name == binding.label) return binding.code;
++        }
++        return KeyCode::UNKNOWN;
++    }
+ 
+     void SteerCallback(const drdds::msg::Steer::SharedPtr msg) {
+         std::lock_guard<std::mutex> lock(cmd_mutex_);
+@@ -61,8 +102,8 @@ private:
+         const std::string& keyStr = msg->data;
+         std::cout << "[DDS] Key: " << keyStr << std::endl;
+ 
+-        if (keyMap.count(keyStr)) {
+-            KeyCode code = keyMap[keyStr];
++        const auto code = decodeButton(keyStr);
++        if (code != KeyCode::UNKNOWN) {
+             switch (code) {
+                 case KeyCode::L1:
+                     if (msfb_->GetCurrentState() == RobotMotionState::WaitingForStand
+@@ -107,7 +148,11 @@ public:
       * @brief 设置 ROS 2 节点（需在 Start 前调用）
       * @param node  共享的 rclcpp 节点指针
       */
@@ -1293,12 +1496,13 @@ index 589e886..af18b92 100644
          node_ = node;
      }
  
-@@ -118,14 +146,22 @@ public:
+@@ -118,14 +163,24 @@ public:
          }
  
          // 订阅 /STEER 话题（轴指令），参考 basic_server 发出端
 +#ifdef S10_SPLIT_DRIVERS
-+        steer_sub_ = ::qw::drivers::subscribe_command(node_, std::bind(&DdsCommandInterface::SteerCallback, this, std::placeholders::_1));
++        steer_sub_ = ::qw::drivers::subscribe_command(node_,
++            [this](drdds::msg::Steer::SharedPtr message) { this->SteerCallback(std::move(message)); });
 +#else
          steer_sub_ = node_->create_subscription<drdds::msg::Steer>(
              "/STEER", 10,
@@ -1307,7 +1511,8 @@ index 589e886..af18b92 100644
  
          // 订阅 /GAMEPAD_KEY 话题（按键），参考 basic_server 发出端
 +#ifdef S10_SPLIT_DRIVERS
-+        key_sub_ = ::qw::drivers::subscribe_keys(node_, std::bind(&DdsCommandInterface::KeyCallback, this, std::placeholders::_1));
++        key_sub_ = ::qw::drivers::subscribe_keys(node_,
++            [this](std_msgs::msg::String::SharedPtr message) { this->KeyCallback(std::move(message)); });
 +#else
          key_sub_ = node_->create_subscription<std_msgs::msg::String>(
              "/GAMEPAD_KEY", 10,
@@ -1316,25 +1521,33 @@ index 589e886..af18b92 100644
  
          std::cout << "\n╔════════════════════════════════════════════════╗\n"
                    << "║              DDS COMMAND INTERFACE              ║\n"
-@@ -151,6 +187,9 @@ public:
+@@ -149,14 +204,3 @@ public:
+         return usr_cmd_;
+     }
  };
- 
- // 静态成员初始化（G20 + G12 兼容映射）
-+#ifdef S10_SPLIT_DRIVERS
-+inline
-+#endif
- std::unordered_map<std::string, KeyCode> DdsCommandInterface::keyMap = {
-     {"G20_KEY_L1", KeyCode::L1},
-     {"G20_KEY_L2", KeyCode::L2},
+-
+-// 静态成员初始化（G20 + G12 兼容映射）
+-std::unordered_map<std::string, KeyCode> DdsCommandInterface::keyMap = {
+-    {"G20_KEY_L1", KeyCode::L1},
+-    {"G20_KEY_L2", KeyCode::L2},
+-    {"G20_KEY_R1", KeyCode::R1},
+-    {"G20_KEY_R2", KeyCode::R2},
+-    {"G12_KEY_C", KeyCode::L1},
+-    {"G12_KEY_A", KeyCode::L2},
+-    {"G12_KEY_B", KeyCode::R1},
+-    {"G12_KEY_D", KeyCode::R2}};
 diff --git a/src/S10_sdk_deploy/interface/user_command/gamepad_interface.hpp b/src/S10_sdk_deploy/interface/user_command/gamepad_interface.hpp
-index d43c8f4..a92f634 100644
+index d43c8f4..8cf71c9 100644
 --- a/src/S10_sdk_deploy/interface/user_command/gamepad_interface.hpp
 +++ b/src/S10_sdk_deploy/interface/user_command/gamepad_interface.hpp
-@@ -35,31 +35,26 @@
+@@ -35,31 +35,29 @@
  #include "user_command_interface.h"
  
  using json = nlohmann::json;
 +namespace qw::drivers {
++inline bool has_protocol_field(const nlohmann::json& obj, const char* name) {
++    return obj.contains(name);
++}
 +#ifdef S10_SPLIT_DRIVERS
 +uint8_t read_gamepad_state(MotionStateFeedback* feedback);
 +#else
@@ -1377,7 +1590,7 @@ index d43c8f4..a92f634 100644
      }
  
      ~GamepadInterface() {}
-@@ -170,6 +165,9 @@ public:
+@@ -170,6 +168,9 @@ public:
          return true;
      }
  
@@ -1387,7 +1600,7 @@ index d43c8f4..a92f634 100644
      bool ParseData(const DataInfo& dataInfo, std::string& response) {
          int type = 0, command = 0;
          bool ret = false;
-@@ -193,15 +191,10 @@ public:
+@@ -193,15 +194,10 @@ public:
          cmd_info.type = type;
          cmd_info.command = command;
  
@@ -1405,7 +1618,7 @@ index d43c8f4..a92f634 100644
  
      /**
       * @brief 打包协议头（与实际手柄设备协议对齐）
-@@ -269,10 +262,28 @@ public:
+@@ -269,10 +265,28 @@ public:
  private:
      std::unique_ptr<Heartbeat> mHeartbeat_;
  
@@ -1437,7 +1650,7 @@ index d43c8f4..a92f634 100644
      bool ParseJson(const char* buf, int len, json& document, int& type, int& command, json& items) {
          if (!buf || len == 0) return false;
  
-@@ -306,19 +317,22 @@ private:
+@@ -306,19 +320,22 @@ private:
          }
          return true;
      }
@@ -1466,7 +1679,7 @@ index d43c8f4..a92f634 100644
      std::string buildResponse(const CmdInfo& cmd_info, const int& errorCode, std::string errorMsg = "") {
          std::string res;
          json document;
-@@ -331,10 +345,15 @@ private:
+@@ -331,10 +348,15 @@ private:
              document["PatrolDevice"]["Items"]["ErrorMessage"] = errorMsg;
          }
  
@@ -1482,7 +1695,34 @@ index d43c8f4..a92f634 100644
      void Handle_Heartbeat(json& items, std::string& res, const CmdInfo& cmd_info) {
          NetInfo netInfo;
          netInfo.ip = cmd_info.ip;
-@@ -393,12 +412,15 @@ private:
+@@ -347,7 +369,7 @@ private:
+     }
+ 
+     void Handle_SteerOrKey(json& items, std::string& res, const CmdInfo& cmd_info) {
+-        if (items.contains("KeyList")) {
++        if (qw::drivers::has_protocol_field(items, "KeyList")) {
+             Handle_Key(items, res, cmd_info);
+         } else {
+             Handle_Steer(items, res, cmd_info);
+@@ -355,7 +377,7 @@ private:
+     }
+ 
+     void Handle_Steer(json& items, std::string& res, const CmdInfo& cmd_info) {
+-        if (!items.contains("X") || !items.contains("Y")) {
++        if (!qw::drivers::has_protocol_field(items, "X") || !qw::drivers::has_protocol_field(items, "Y")) {
+             res = buildResponse(cmd_info, 2, "Missing fields");
+             return;
+         }
+@@ -363,7 +385,7 @@ private:
+         try {
+             if (items["X"].is_number()) usr_cmd_->forward_vel_scale = items["X"].get<float>();
+             if (items["Y"].is_number()) usr_cmd_->side_vel_scale = items["Y"].get<float>();
+-            if (items.contains("Yaw") && items["Yaw"].is_number())
++            if (qw::drivers::has_protocol_field(items, "Yaw") && items["Yaw"].is_number())
+                 usr_cmd_->turnning_vel_scale = items["Yaw"].get<float>();
+         } catch (const std::exception& e) {
+             res = buildResponse(cmd_info, 3, "Data type error");
+@@ -393,13 +415,16 @@ private:
          }
      }
  
@@ -1499,11 +1739,13 @@ index d43c8f4..a92f634 100644
 +        return KeyCode::UNKNOWN;
 +    }
  
+-        if (items.contains("KeyList") && items["KeyList"].is_array()) {
 +    void Handle_Key(json& items, std::string& res, const CmdInfo& cmd_info) {
-         if (items.contains("KeyList") && items["KeyList"].is_array()) {
++        if (qw::drivers::has_protocol_field(items, "KeyList") && items["KeyList"].is_array()) {
              std::cout << "[CMD] Key from " << cmd_info.ip << " keys=[";
              for (size_t i = 0; i < items["KeyList"].size(); i++) {
-@@ -409,27 +431,25 @@ private:
+                 if (i > 0) std::cout << ",";
+@@ -409,27 +434,25 @@ private:
  
              for (const auto& key : items["KeyList"]) {
                  if (key.is_string()) {
@@ -1919,7 +2161,7 @@ index dc8ed52..2b818c4 100644
                  ri_ptr_->RefreshRobotData();
  
 diff --git a/src/drdds/CMakeLists.txt b/src/drdds/CMakeLists.txt
-index e9b9e23..992b7e7 100755
+index e9b9e23..84f50fd 100755
 --- a/src/drdds/CMakeLists.txt
 +++ b/src/drdds/CMakeLists.txt
 @@ -1,6 +1,26 @@
@@ -1991,7 +2233,7 @@ index e9b9e23..992b7e7 100755
  find_package(rosidl_default_generators REQUIRED)
  find_package(geometry_msgs REQUIRED)
  find_package(std_msgs REQUIRED)
-@@ -31,12 +85,302 @@ list(TRANSFORM MSG_FILES PREPEND "msg/")
+@@ -31,12 +85,347 @@ list(TRANSFORM MSG_FILES PREPEND "msg/")
  file(GLOB_RECURSE SRV_FILES RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/srv" "srv/*.srv")
  list(TRANSFORM SRV_FILES PREPEND "srv/")
  
@@ -2038,23 +2280,37 @@ index e9b9e23..992b7e7 100755
 +    if(FALSE AND _b_ARGS MATCHES "typesupport_[a-z_]*cpp[.]py")
 +      set(_lane cpp)
 +    endif()
++    list(GET _b_ARGS 0 _file)
++    get_filename_component(_stem "${_file}" NAME_WE)
++    if(_stem MATCHES "^rosidl_generator_(c|cpp)$")
++      set(_lane bindings)
++    endif()
 +    set_property(DIRECTORY APPEND PROPERTY DRDDS_${_lane}_OUTPUT ${_b_OUTPUT})
 +    set_property(DIRECTORY APPEND PROPERTY DRDDS_${_lane}_DEPENDS ${_b_DEPENDS})
 +    set_property(DIRECTORY APPEND PROPERTY DRDDS_${_lane}_COMMAND --rosidl-step ${_b_ARGS})
-+    list(GET _b_ARGS 0 _file)
-+    get_filename_component(_stem "${_file}" NAME_WE)
-+    set_property(DIRECTORY APPEND PROPERTY DRDDS_${_lane}_TARGETS "${PROJECT_NAME}__${_stem}")
++    if(_stem STREQUAL "rosidl_generator_cpp")
++      set_property(DIRECTORY APPEND PROPERTY DRDDS_${_lane}_TARGETS "${PROJECT_NAME}__cpp")
++    else()
++      set_property(DIRECTORY APPEND PROPERTY DRDDS_${_lane}_TARGETS "${PROJECT_NAME}__${_stem}")
++    endif()
 +  endfunction()
 +
 +  set(_drdds_extensions "${AMENT_EXTENSIONS_rosidl_generate_idl_interfaces}")
 +  set(_drdds_batch_DIR "${CMAKE_CURRENT_BINARY_DIR}/drdds_tools/batch")
 +  file(MAKE_DIRECTORY "${_drdds_batch_DIR}")
-+  foreach(_kind IN ITEMS c cpp fastrtps_c fastrtps_cpp introspection_c introspection_cpp)
-+    set(_name "rosidl_typesupport_${_kind}")
++  set(_dispatch_names rosidl_typesupport_c rosidl_typesupport_cpp
++    rosidl_typesupport_fastrtps_c rosidl_typesupport_fastrtps_cpp
++    rosidl_typesupport_introspection_c rosidl_typesupport_introspection_cpp)
++  option(DRDDS_BATCH_BINDINGS "Share one interpreter for C and C++ ROSIDL codegen" ON)
++  if(DRDDS_BATCH_BINDINGS AND CMAKE_GENERATOR STREQUAL "Unix Makefiles"
++     AND S10_COMPACT_UNITY AND CMAKE_VERSION VERSION_GREATER_EQUAL "3.22")
++    list(APPEND _dispatch_names rosidl_generator_c rosidl_generator_cpp)
++  endif()
++  foreach(_name IN LISTS _dispatch_names)
 +    set(_file "${_name}_generate_interfaces.cmake")
 +    set(_input "${${_name}_DIR}/${_file}")
 +    if(NOT EXISTS "${_input}" OR NOT "${_name}:${_file}" IN_LIST _drdds_extensions
-+       OR NOT "${${_name}_BIN}" MATCHES "/drdds_tools/rosidl_typesupport_[a-z_]+[.]py$")
++       OR NOT "${${_name}_BIN}" MATCHES "/drdds_tools/${_name}[.]py$")
 +      continue()
 +    endif()
 +    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_input}")
@@ -2083,7 +2339,8 @@ index e9b9e23..992b7e7 100755
 +if(DEFINED _drdds_extensions)
 +  set(AMENT_EXTENSIONS_rosidl_generate_idl_interfaces "${_drdds_extensions}")
 +  unset(_drdds_extensions)
-+  foreach(_lane IN ITEMS all cpp)
++  option(DRDDS_ISOLATE_TYPESUPPORT_RULE "Keep one owner for Make's multi-output ROSIDL rule" ON)
++  foreach(_lane IN ITEMS all cpp bindings)
 +    foreach(_key IN ITEMS OUTPUT DEPENDS COMMAND TARGETS)
 +      get_property(_${_key} DIRECTORY PROPERTY DRDDS_${_lane}_${_key})
 +    endforeach()
@@ -2093,13 +2350,33 @@ index e9b9e23..992b7e7 100755
 +    list(REMOVE_DUPLICATES _DEPENDS)
 +    set(_runner "${CMAKE_CURRENT_SOURCE_DIR}/s10-gen/batch.py")
 +    set(_batch "${PROJECT_NAME}_typesupport_codegen_${_lane}")
-+    add_custom_command(
-+      OUTPUT ${_OUTPUT}
-+      COMMAND Python3::Interpreter "${_runner}" ${_COMMAND}
-+      DEPENDS "${_runner}" ${_DEPENDS}
-+      COMMENT "Generating ROSIDL typesupport (${_lane})"
-+      VERBATIM)
-+    add_custom_target("${_batch}" DEPENDS ${_OUTPUT})
++    # In Unix Makefiles, a multi-output rule in the same directory as
++    # its consumers is copied into each of their recursive build scripts.
++    # Keep the existing target graph, but let only the producer own the rule.
++    set(_drdds_single_owner OFF)
++    if(DRDDS_ISOLATE_TYPESUPPORT_RULE AND CMAKE_GENERATOR STREQUAL "Unix Makefiles"
++       AND CMAKE_VERSION VERSION_GREATER_EQUAL "3.22")
++      set(_drdds_single_owner ON)
++      foreach(_drdds_path IN LISTS _OUTPUT _DEPENDS)
++        if(NOT IS_ABSOLUTE "${_drdds_path}" AND NOT TARGET "${_drdds_path}")
++          set(_drdds_single_owner OFF)
++        endif()
++      endforeach()
++    endif()
++    if(_drdds_single_owner)
++      set(_drdds_workdir "${CMAKE_CURRENT_BINARY_DIR}")
++      add_subdirectory(s10-gen/typesupport-rule "drdds_tools/rule_${_lane}")
++      unset(_drdds_workdir)
++    else()
++      add_custom_command(
++        OUTPUT ${_OUTPUT}
++        COMMAND Python3::Interpreter "${_runner}" ${_COMMAND}
++        DEPENDS "${_runner}" ${_DEPENDS}
++        COMMENT "Generating ROSIDL typesupport (${_lane})"
++        VERBATIM)
++      add_custom_target("${_batch}" DEPENDS ${_OUTPUT})
++    endif()
++    unset(_drdds_single_owner)
 +    add_dependencies("${_batch}" "${PROJECT_NAME}__rosidl_generator_type_description")
 +    foreach(_target IN LISTS _TARGETS)
 +      add_dependencies("${_target}" "${_batch}")
@@ -2237,8 +2514,18 @@ index e9b9e23..992b7e7 100755
 +  list(FILTER _c_files INCLUDE REGEX "[.]c$")
 +  add_custom_target(drdds_c_headers DEPENDS ${_c_files})
 +  add_dependencies(drdds_c_headers drdds__rosidl_generator_type_description)
++  get_property(_drdds_binding_targets DIRECTORY PROPERTY DRDDS_bindings_TARGETS)
++  if(TARGET drdds_typesupport_codegen_bindings AND "drdds__rosidl_generator_c" IN_LIST _drdds_binding_targets)
++    add_dependencies(drdds_c_headers drdds_typesupport_codegen_bindings)
++  endif()
 +  add_dependencies(drdds__rosidl_generator_c drdds_c_headers)
-+  foreach(_kind IN ITEMS fastrtps_c introspection_cpp py ep_c ep_introspection_c ep_fastrtps_c)
++  # GNU Make otherwise waits for the C library to finish linking before
++  # compiling Fast RTPS C++ even after all generated headers are ready.
++  set(_early_typesupport fastrtps_c introspection_cpp py ep_c ep_introspection_c ep_fastrtps_c)
++  if(CMAKE_GENERATOR STREQUAL "Unix Makefiles" AND S10_COMPACT_UNITY)
++    set(_early_typesupport fastrtps_cpp fastrtps_c introspection_cpp cpp py)
++  endif()
++  foreach(_kind IN LISTS _early_typesupport)
 +    if(_kind STREQUAL "py")
 +      set(_lib "drdds__rosidl_generator_py")
 +    elseif(_kind MATCHES "^ep_(.*)$")
@@ -2352,10 +2639,10 @@ index 0000000..f95aa1d
 +endif()
 diff --git a/src/drdds/s10-gen/generator.py.in b/src/drdds/s10-gen/generator.py.in
 new file mode 100644
-index 0000000..ab9982c
+index 0000000..2df8262
 --- /dev/null
 +++ b/src/drdds/s10-gen/generator.py.in
-@@ -0,0 +1,165 @@
+@@ -0,0 +1,192 @@
 +# Keep the original ROS generator entry point and arguments. Do not install
 +# this script. Its two caches are only alive for this one Python process.
 +import functools
@@ -2422,6 +2709,33 @@ index 0000000..ab9982c
 +
 +    em.eval = eval_expression
 +    em._exec = exec_statement
++
++    # The EmPy scanner above reuses token objects for identical templates.
++    # Cache only their static control structure. The interpreter pops the
++    # 'else' group, so hand out a new outer list on every evaluation.
++    _build = em.ControlToken.build
++
++    @functools.lru_cache(maxsize=2048)
++    def _branches(token, allowed):
++        return tuple(_build(token, allowed))
++
++    def _build_branches(self, allowed=None):
++        if self.type not in ("if", "for", "while"):
++            return _build(self, allowed)
++        return list(_branches(self, None if allowed is None else tuple(allowed)))
++
++    em.ControlToken.build = _build_branches
++
++    # Simple loop variables are single names. Keep the original tokenizer
++    # for unpacking, custom grammars, and malformed assignment targets.
++    _tokenize = em.Interpreter.tokenize
++    def _loop_target(self, name):
++        if isinstance(name, str) and self.ASSIGN_TOKEN_RE.pattern == r"[_a-zA-Z][_a-zA-Z0-9]*|\(|\)|,":
++            stripped = name.strip()
++            if stripped.isascii() and stripped.isidentifier():
++                return stripped
++        return _tokenize(self, name)
++    em.Interpreter.tokenize = _loop_target
 +
 +# The type-description generator already parses each .idl. Share only the
 +# syntax trees in the current build tree. No generated C, Python or descriptor
@@ -2618,6 +2932,23 @@ index 0000000..7edadf1
 +  unset(_drdds_saved_path)
 +  include("${ament_cmake_core_DIR}/core/normalize_path.cmake")
 +endif()
+diff --git a/src/drdds/s10-gen/typesupport-rule/CMakeLists.txt b/src/drdds/s10-gen/typesupport-rule/CMakeLists.txt
+new file mode 100644
+index 0000000..3c7e7ee
+--- /dev/null
++++ b/src/drdds/s10-gen/typesupport-rule/CMakeLists.txt
+@@ -0,0 +1,11 @@
++# All input/output paths and Python entry points are supplied by drdds.
++# Preserve every output in the rule, including secondary generated headers,
++# so an incremental build can repair missing files without relying on a stamp.
++add_custom_command(
++  OUTPUT ${_OUTPUT}
++  COMMAND Python3::Interpreter "${_runner}" ${_COMMAND}
++  DEPENDS "${_runner}" ${_DEPENDS}
++  WORKING_DIRECTORY "${_drdds_workdir}"
++  COMMENT "Generating ROSIDL typesupport (${_lane})"
++  VERBATIM)
++add_custom_target("${_batch}" DEPENDS ${_OUTPUT})
 diff --git a/src/drdds/slots.py b/src/drdds/slots.py
 new file mode 100644
 index 0000000..70fd929
@@ -2886,10 +3217,10 @@ index 0000000..89371ae
 +endif()
 diff --git a/src/s10_control_core/headers.py b/src/s10_control_core/headers.py
 new file mode 100644
-index 0000000..b602855
+index 0000000..71c67ee
 --- /dev/null
 +++ b/src/s10_control_core/headers.py
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,139 @@
 +"""Generate private C++ message headers directly from msg sources, never from an older build."""
 +import json
 +from pathlib import Path
@@ -2943,6 +3274,33 @@ index 0000000..b602855
 +
 +    em.eval = eval_expression
 +    em._exec = exec_statement
++
++    # The EmPy scanner above reuses token objects for identical templates.
++    # Cache only their static control structure. The interpreter pops the
++    # 'else' group, so hand out a new outer list on every evaluation.
++    _build = em.ControlToken.build
++
++    @functools.lru_cache(maxsize=2048)
++    def _branches(token, allowed):
++        return tuple(_build(token, allowed))
++
++    def _build_branches(self, allowed=None):
++        if self.type not in ("if", "for", "while"):
++            return _build(self, allowed)
++        return list(_branches(self, None if allowed is None else tuple(allowed)))
++
++    em.ControlToken.build = _build_branches
++
++    # Simple loop variables are single names. Keep the original tokenizer
++    # for unpacking, custom grammars, and malformed assignment targets.
++    _tokenize = em.Interpreter.tokenize
++    def _loop_target(self, name):
++        if isinstance(name, str) and self.ASSIGN_TOKEN_RE.pattern == r"[_a-zA-Z][_a-zA-Z0-9]*|\(|\)|,":
++            stripped = name.strip()
++            if stripped.isascii() and stripped.isidentifier():
++                return stripped
++        return _tokenize(self, name)
++    em.Interpreter.tokenize = _loop_target
 +
 +
 +def _drdds_enable_lalr():

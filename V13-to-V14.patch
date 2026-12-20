@@ -1,0 +1,482 @@
+diff --git a/src/S10_sdk_deploy/CMakeLists.txt b/src/S10_sdk_deploy/CMakeLists.txt
+index 62d4d43..676aa1d 100644
+--- a/src/S10_sdk_deploy/CMakeLists.txt
++++ b/src/S10_sdk_deploy/CMakeLists.txt
+@@ -1,7 +1,99 @@
+ cmake_minimum_required(VERSION 3.10)
+ set(CMAKE_INSTALL_MESSAGE LAZY)
+ 
+-project(s10_sdk_deploy LANGUAGES CXX)
++# Colcon configures this package after both siblings. A clean native
++# build has just performed *two* independent C++ and ABI identifications.
++# Only reuse matching same-build CMake metadata, never object files,
++# generated SDK sources, user-supplied compiler guesses or prior runs.
++option(S10_SHARE_CXX_PROBE "Reuse matching native sibling CMake compiler probes" ON)
++function(_s10_same_cxx_probe)
++  if(NOT S10_SHARE_CXX_PROBE OR NOT CMAKE_GENERATOR STREQUAL "Unix Makefiles"
++     OR NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_CROSSCOMPILING
++     OR NOT "$ENV{ROS_DISTRO}" STREQUAL "jazzy" OR NOT CMAKE_VERSION MATCHES "^3[.]28[.]"
++     OR DEFINED CMAKE_CXX_COMPILER OR DEFINED CMAKE_CXX_COMPILER_LAUNCHER
++     OR DEFINED CMAKE_CXX_COMPILER_TARGET OR DEFINED CMAKE_CXX_FLAGS
++     OR DEFINED CMAKE_TOOLCHAIN_FILE OR DEFINED CMAKE_SYSROOT
++     OR DEFINED ENV{CXX} OR DEFINED ENV{CXXFLAGS} OR DEFINED ENV{LDFLAGS}
++     OR DEFINED ENV{CMAKE_TOOLCHAIN_FILE} OR DEFINED ENV{CMAKE_CXX_COMPILER_LAUNCHER}
++     OR NOT CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR
++     OR NOT CMAKE_CURRENT_BINARY_DIR STREQUAL CMAKE_BINARY_DIR
++     OR EXISTS "${CMAKE_BINARY_DIR}/CMakeCache.txt")
++    return()
++  endif()
++  if(NOT ((BUILD_PLATFORM STREQUAL "x86" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
++       OR (BUILD_PLATFORM STREQUAL "arm" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64")))
++    return()
++  endif()
++  set(here "${CMAKE_BINARY_DIR}/CMakeFiles/${CMAKE_VERSION}")
++  if(EXISTS "${here}/CMakeCXXCompiler.cmake" OR NOT EXISTS "${here}/CMakeSystem.cmake")
++    return()
++  endif()
++  find_program(driver NAMES c++ NO_CACHE)
++  if(NOT driver STREQUAL "/usr/bin/c++")
++    return()
++  endif()
++  get_filename_component(build "${CMAKE_BINARY_DIR}" DIRECTORY)
++  get_filename_component(src "${CMAKE_SOURCE_DIR}" DIRECTORY)
++  file(SHA256 "${here}/CMakeSystem.cmake" host)
++  string(TIMESTAMP now "%s" UTC)
++  set(previous "")
++  foreach(pkg IN ITEMS drdds s10_control_core)
++    set(base "${build}/${pkg}")
++    set(dir "${base}/CMakeFiles/${CMAKE_VERSION}")
++    set(probe "${dir}/CMakeCXXCompiler.cmake")
++    if(NOT EXISTS "${base}/CMakeCache.txt" OR NOT EXISTS "${dir}/CMakeSystem.cmake"
++       OR NOT EXISTS "${probe}" OR IS_SYMLINK "${probe}")
++      return()
++    endif()
++    file(SHA256 "${dir}/CMakeSystem.cmake" system_digest)
++    file(SHA256 "${probe}" digest)
++    file(TIMESTAMP "${probe}" stamp "%s" UTC)
++    math(EXPR age "${now}-${stamp}")
++    if(NOT system_digest STREQUAL host OR age LESS 0 OR age GREATER 180
++       OR (previous AND NOT previous STREQUAL digest))
++      return()
++    endif()
++    file(STRINGS "${base}/CMakeCache.txt" settings REGEX "^CMAKE_")
++    foreach(expected IN ITEMS "CMAKE_CACHEFILE_DIR:INTERNAL=${base}"
++        "CMAKE_HOME_DIRECTORY:INTERNAL=${src}/${pkg}" "CMAKE_COMMAND:INTERNAL=${CMAKE_COMMAND}"
++        "CMAKE_GENERATOR:INTERNAL=${CMAKE_GENERATOR}" "CMAKE_CXX_COMPILER:FILEPATH=${driver}"
++        "CMAKE_CXX_FLAGS:STRING=" "CMAKE_EXE_LINKER_FLAGS:STRING="
++        "CMAKE_AR:FILEPATH=/usr/bin/ar" "CMAKE_LINKER:FILEPATH=/usr/bin/ld")
++      if(NOT expected IN_LIST settings)
++        return()
++      endif()
++    endforeach()
++    if(settings MATCHES "(^|;)CMAKE_(TOOLCHAIN_FILE|SYSROOT|CXX_COMPILER_LAUNCHER|CXX_COMPILER_TARGET):")
++      return()
++    endif()
++    set(previous "${digest}")
++  endforeach()
++  execute_process(COMMAND "${driver}" -dumpfullversion OUTPUT_VARIABLE gcc_version
++                  OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE rc)
++  if(NOT rc EQUAL 0 OR NOT gcc_version MATCHES "^13[.][0-9]+[.][0-9]+$")
++    return()
++  endif()
++  file(STRINGS "${probe}" properties REGEX "^set\\(CMAKE_CXX_COMPILER[^ ]* ")
++  foreach(expected IN ITEMS "set(CMAKE_CXX_COMPILER \"/usr/bin/c++\")"
++      "set(CMAKE_CXX_COMPILER_ID \"GNU\")" "set(CMAKE_CXX_COMPILER_VERSION \"${gcc_version}\")"
++      "set(CMAKE_CXX_COMPILER_WORKS TRUE)")
++    if(NOT expected IN_LIST properties)
++      return()
++    endif()
++  endforeach()
++  set(CMAKE_CXX_COMPILER "${driver}" CACHE FILEPATH "CXX compiler")
++  file(COPY_FILE "${probe}" "${here}/CMakeCXXCompiler.cmake")
++  message(STATUS "S10: using matching CMake C++ probes from drdds and s10_control_core")
++endfunction()
++
++if(S10_SHARE_CXX_PROBE AND CMAKE_VERSION MATCHES "^3[.]28[.]"
++   AND CMAKE_GENERATOR STREQUAL "Unix Makefiles" AND "$ENV{ROS_DISTRO}" STREQUAL "jazzy")
++  project(s10_sdk_deploy LANGUAGES NONE)
++  _s10_same_cxx_probe()
++  enable_language(CXX)
++else()
++  project(s10_sdk_deploy LANGUAGES CXX)
++endif()
+ 
+ # 设置C++标准
+ set(CMAKE_CXX_STANDARD 17)
+diff --git a/src/S10_sdk_deploy/driver_build/parse.cpp b/src/S10_sdk_deploy/driver_build/parse.cpp
+index 92b261a..845993d 100644
+--- a/src/S10_sdk_deploy/driver_build/parse.cpp
++++ b/src/S10_sdk_deploy/driver_build/parse.cpp
+@@ -1,29 +1,55 @@
+ #include <iostream>
++#include <utility>
+ #include "json.hpp"
+ using json = nlohmann::json;
+ 
+ namespace qw::drivers {
++static bool has_json_field(const json& obj, const char* name) {
++    return obj.contains(name);
++}
++
+ std::string dump_reply(const json& document) {
+     return document.dump();
+ }
+ 
++// The SDK always parses strict JSON text without a user callback.
++// The bundled 3.11.3 parse() otherwise instantiates *both* DOM builders.
++// Use that version's ordinary throwing DOM sink with its original lexer.
++// Keep public parse() for other versions, debug and custom diagnostics.
++static json parse_protocol_frame(const char* begin, const char* end) {
++#if NLOHMANN_JSON_VERSION_MAJOR == 3 && NLOHMANN_JSON_VERSION_MINOR == 11 && NLOHMANN_JSON_VERSION_PATCH == 3 && \
++    defined(NDEBUG) && !JSON_DIAGNOSTICS && !defined(JSON_NOEXCEPTION) && !defined(JSON_THROW_USER)
++    json result;
++    auto input = nlohmann::detail::input_adapter(begin, end);
++    nlohmann::detail::parser<json, decltype(input)> reader(std::move(input), nullptr, true, false);
++    nlohmann::detail::json_sax_dom_parser<json> sink(result, true);
++    // Strict EOF checking, exactly as for json::parse(first, last).
++    if (!reader.sax_parse(&sink, true) || sink.is_errored()) {
++        return json(json::value_t::discarded);
++    }
++    return result;
++#else
++    return json::parse(begin, end);
++#endif
++}
++
+ bool ParseJson(const char* buf, int len, json& document, int& type, int& command, json& items) {
+     if (!buf || len == 0) return false;
+ 
+     try {
+-        document = json::parse(buf, buf + len);
++        document = parse_protocol_frame(buf, buf + len);
+ 
+-        if (!document.is_object() || !document.contains("PatrolDevice"))
++        if (!document.is_object() || !has_json_field(document, "PatrolDevice"))
+             throw std::runtime_error("No PatrolDevice");
+ 
+         json& root = document["PatrolDevice"];
+         if (!root.is_object()) throw std::runtime_error("PatrolDevice not object");
+ 
+-        if (!root.contains("Items")) throw std::runtime_error("No Items");
++        if (!has_json_field(root, "Items")) throw std::runtime_error("No Items");
+ 
+         items = root["Items"];
+ 
+-        if (!root.contains("Type") || !root.contains("Command")) throw std::runtime_error("No Type/Command");
++        if (!has_json_field(root, "Type") || !has_json_field(root, "Command")) throw std::runtime_error("No Type/Command");
+ 
+         if (!root["Type"].is_number_integer() || !root["Command"].is_number_integer())
+             throw std::runtime_error("Type/Command not Int");
+diff --git a/src/S10_sdk_deploy/interface/robot/hardware/dds_interface.hpp b/src/S10_sdk_deploy/interface/robot/hardware/dds_interface.hpp
+index dd10d9b..814c670 100644
+--- a/src/S10_sdk_deploy/interface/robot/hardware/dds_interface.hpp
++++ b/src/S10_sdk_deploy/interface/robot/hardware/dds_interface.hpp
+@@ -15,6 +15,7 @@
+ #include "common_types.h"
+ #include "robot_interface.h"
+ #include "dds_types.h"
++#include <utility>
+ #ifndef S10_SPLIT_DRIVERS
+ #include "feedback_qos.hpp"
+ #endif
+@@ -166,14 +167,17 @@ public:
+         joint_cmd_pub_ = node_->create_publisher<drdds::msg::JointsDataCmd>("/JOINTS_CMD", 10);
+ #endif
+ #ifdef S10_SPLIT_DRIVERS
+-        joint_data_sub_ = ::qw::drivers::subscribe_joint(node_, std::bind(&DdsInterface::Handler, this, std::placeholders::_1));
++        joint_data_sub_ = ::qw::drivers::subscribe_joint(node_,
++            [this](drdds::msg::JointsData::SharedPtr message) { this->Handler(std::move(message)); });
+ #else
+         joint_data_sub_ = node_->create_subscription<drdds::msg::JointsData>("/JOINTS_DATA", ::qw::drivers::feedback_qos(),
+                                     std::bind(&DdsInterface::Handler, this,std::placeholders::_1));
+ #endif
+ #ifdef S10_SPLIT_DRIVERS
+-        imu_data_sub_ = ::qw::drivers::subscribe_sensors(node_, std::bind(&DdsInterface::HandlerIMU, this, std::placeholders::_1));
+-        health_data_sub_ = ::qw::drivers::subscribe_battery(node_, std::bind(&DdsInterface::HandlerHealth, this, std::placeholders::_1));
++        imu_data_sub_ = ::qw::drivers::subscribe_sensors(node_,
++            [this](drdds::msg::ImuData::SharedPtr message) { this->HandlerIMU(std::move(message)); });
++        health_data_sub_ = ::qw::drivers::subscribe_battery(node_,
++            [this](drdds::msg::BatteryData::SharedPtr message) { this->HandlerHealth(std::move(message)); });
+ #else
+         imu_data_sub_ = node_->create_subscription<drdds::msg::ImuData>("/IMU_DATA", ::qw::drivers::feedback_qos(),
+                                     std::bind(&DdsInterface::HandlerIMU, this, std::placeholders::_1));
+diff --git a/src/S10_sdk_deploy/interface/user_command/dds_command_interface.hpp b/src/S10_sdk_deploy/interface/user_command/dds_command_interface.hpp
+index af18b92..955978b 100644
+--- a/src/S10_sdk_deploy/interface/user_command/dds_command_interface.hpp
++++ b/src/S10_sdk_deploy/interface/user_command/dds_command_interface.hpp
+@@ -33,6 +33,7 @@
+ #include <iostream>
+ #include <mutex>
+ #include <string>
++#include <utility>
+ #include <unordered_map>
+ 
+ using namespace interface;
+@@ -59,7 +60,23 @@ private:
+     std::mutex cmd_mutex_;
+ 
+     // 按键名 → KeyCode 映射（与 gamepad_interface.hpp 保持一致，兼容 G20/G12）
+-    static std::unordered_map<std::string, KeyCode> keyMap;
++    static KeyCode decodeButton(const std::string& name) {
++        struct Binding { const char* label; KeyCode code; };
++        static constexpr Binding buttons[] = {
++            {"G20_KEY_L1", KeyCode::L1},
++            {"G20_KEY_L2", KeyCode::L2},
++            {"G20_KEY_R1", KeyCode::R1},
++            {"G20_KEY_R2", KeyCode::R2},
++            {"G12_KEY_C", KeyCode::L1},
++            {"G12_KEY_A", KeyCode::L2},
++            {"G12_KEY_B", KeyCode::R1},
++            {"G12_KEY_D", KeyCode::R2},
++        };
++        for (const auto& binding : buttons) {
++            if (name == binding.label) return binding.code;
++        }
++        return KeyCode::UNKNOWN;
++    }
+ 
+     void SteerCallback(const drdds::msg::Steer::SharedPtr msg) {
+         std::lock_guard<std::mutex> lock(cmd_mutex_);
+@@ -85,8 +102,8 @@ private:
+         const std::string& keyStr = msg->data;
+         std::cout << "[DDS] Key: " << keyStr << std::endl;
+ 
+-        if (keyMap.count(keyStr)) {
+-            KeyCode code = keyMap[keyStr];
++        const auto code = decodeButton(keyStr);
++        if (code != KeyCode::UNKNOWN) {
+             switch (code) {
+                 case KeyCode::L1:
+                     if (msfb_->GetCurrentState() == RobotMotionState::WaitingForStand
+@@ -147,7 +164,8 @@ public:
+ 
+         // 订阅 /STEER 话题（轴指令），参考 basic_server 发出端
+ #ifdef S10_SPLIT_DRIVERS
+-        steer_sub_ = ::qw::drivers::subscribe_command(node_, std::bind(&DdsCommandInterface::SteerCallback, this, std::placeholders::_1));
++        steer_sub_ = ::qw::drivers::subscribe_command(node_,
++            [this](drdds::msg::Steer::SharedPtr message) { this->SteerCallback(std::move(message)); });
+ #else
+         steer_sub_ = node_->create_subscription<drdds::msg::Steer>(
+             "/STEER", 10,
+@@ -156,7 +174,8 @@ public:
+ 
+         // 订阅 /GAMEPAD_KEY 话题（按键），参考 basic_server 发出端
+ #ifdef S10_SPLIT_DRIVERS
+-        key_sub_ = ::qw::drivers::subscribe_keys(node_, std::bind(&DdsCommandInterface::KeyCallback, this, std::placeholders::_1));
++        key_sub_ = ::qw::drivers::subscribe_keys(node_,
++            [this](std_msgs::msg::String::SharedPtr message) { this->KeyCallback(std::move(message)); });
+ #else
+         key_sub_ = node_->create_subscription<std_msgs::msg::String>(
+             "/GAMEPAD_KEY", 10,
+@@ -185,17 +204,3 @@ public:
+         return usr_cmd_;
+     }
+ };
+-
+-// 静态成员初始化（G20 + G12 兼容映射）
+-#ifdef S10_SPLIT_DRIVERS
+-inline
+-#endif
+-std::unordered_map<std::string, KeyCode> DdsCommandInterface::keyMap = {
+-    {"G20_KEY_L1", KeyCode::L1},
+-    {"G20_KEY_L2", KeyCode::L2},
+-    {"G20_KEY_R1", KeyCode::R1},
+-    {"G20_KEY_R2", KeyCode::R2},
+-    {"G12_KEY_C", KeyCode::L1},
+-    {"G12_KEY_A", KeyCode::L2},
+-    {"G12_KEY_B", KeyCode::R1},
+-    {"G12_KEY_D", KeyCode::R2}};
+diff --git a/src/S10_sdk_deploy/interface/user_command/gamepad_interface.hpp b/src/S10_sdk_deploy/interface/user_command/gamepad_interface.hpp
+index a92f634..8cf71c9 100644
+--- a/src/S10_sdk_deploy/interface/user_command/gamepad_interface.hpp
++++ b/src/S10_sdk_deploy/interface/user_command/gamepad_interface.hpp
+@@ -36,6 +36,9 @@
+ 
+ using json = nlohmann::json;
+ namespace qw::drivers {
++inline bool has_protocol_field(const nlohmann::json& obj, const char* name) {
++    return obj.contains(name);
++}
+ #ifdef S10_SPLIT_DRIVERS
+ uint8_t read_gamepad_state(MotionStateFeedback* feedback);
+ #else
+@@ -366,7 +369,7 @@ private:
+     }
+ 
+     void Handle_SteerOrKey(json& items, std::string& res, const CmdInfo& cmd_info) {
+-        if (items.contains("KeyList")) {
++        if (qw::drivers::has_protocol_field(items, "KeyList")) {
+             Handle_Key(items, res, cmd_info);
+         } else {
+             Handle_Steer(items, res, cmd_info);
+@@ -374,7 +377,7 @@ private:
+     }
+ 
+     void Handle_Steer(json& items, std::string& res, const CmdInfo& cmd_info) {
+-        if (!items.contains("X") || !items.contains("Y")) {
++        if (!qw::drivers::has_protocol_field(items, "X") || !qw::drivers::has_protocol_field(items, "Y")) {
+             res = buildResponse(cmd_info, 2, "Missing fields");
+             return;
+         }
+@@ -382,7 +385,7 @@ private:
+         try {
+             if (items["X"].is_number()) usr_cmd_->forward_vel_scale = items["X"].get<float>();
+             if (items["Y"].is_number()) usr_cmd_->side_vel_scale = items["Y"].get<float>();
+-            if (items.contains("Yaw") && items["Yaw"].is_number())
++            if (qw::drivers::has_protocol_field(items, "Yaw") && items["Yaw"].is_number())
+                 usr_cmd_->turnning_vel_scale = items["Yaw"].get<float>();
+         } catch (const std::exception& e) {
+             res = buildResponse(cmd_info, 3, "Data type error");
+@@ -421,7 +424,7 @@ private:
+     }
+ 
+     void Handle_Key(json& items, std::string& res, const CmdInfo& cmd_info) {
+-        if (items.contains("KeyList") && items["KeyList"].is_array()) {
++        if (qw::drivers::has_protocol_field(items, "KeyList") && items["KeyList"].is_array()) {
+             std::cout << "[CMD] Key from " << cmd_info.ip << " keys=[";
+             for (size_t i = 0; i < items["KeyList"].size(); i++) {
+                 if (i > 0) std::cout << ",";
+diff --git a/src/drdds/CMakeLists.txt b/src/drdds/CMakeLists.txt
+index ec612b2..84f50fd 100755
+--- a/src/drdds/CMakeLists.txt
++++ b/src/drdds/CMakeLists.txt
+@@ -128,23 +128,37 @@ if(DRDDS_BATCH_TYPESUPPORT AND DRDDS_EMPY_REUSE AND CMAKE_VERSION VERSION_GREATE
+     if(FALSE AND _b_ARGS MATCHES "typesupport_[a-z_]*cpp[.]py")
+       set(_lane cpp)
+     endif()
++    list(GET _b_ARGS 0 _file)
++    get_filename_component(_stem "${_file}" NAME_WE)
++    if(_stem MATCHES "^rosidl_generator_(c|cpp)$")
++      set(_lane bindings)
++    endif()
+     set_property(DIRECTORY APPEND PROPERTY DRDDS_${_lane}_OUTPUT ${_b_OUTPUT})
+     set_property(DIRECTORY APPEND PROPERTY DRDDS_${_lane}_DEPENDS ${_b_DEPENDS})
+     set_property(DIRECTORY APPEND PROPERTY DRDDS_${_lane}_COMMAND --rosidl-step ${_b_ARGS})
+-    list(GET _b_ARGS 0 _file)
+-    get_filename_component(_stem "${_file}" NAME_WE)
+-    set_property(DIRECTORY APPEND PROPERTY DRDDS_${_lane}_TARGETS "${PROJECT_NAME}__${_stem}")
++    if(_stem STREQUAL "rosidl_generator_cpp")
++      set_property(DIRECTORY APPEND PROPERTY DRDDS_${_lane}_TARGETS "${PROJECT_NAME}__cpp")
++    else()
++      set_property(DIRECTORY APPEND PROPERTY DRDDS_${_lane}_TARGETS "${PROJECT_NAME}__${_stem}")
++    endif()
+   endfunction()
+ 
+   set(_drdds_extensions "${AMENT_EXTENSIONS_rosidl_generate_idl_interfaces}")
+   set(_drdds_batch_DIR "${CMAKE_CURRENT_BINARY_DIR}/drdds_tools/batch")
+   file(MAKE_DIRECTORY "${_drdds_batch_DIR}")
+-  foreach(_kind IN ITEMS c cpp fastrtps_c fastrtps_cpp introspection_c introspection_cpp)
+-    set(_name "rosidl_typesupport_${_kind}")
++  set(_dispatch_names rosidl_typesupport_c rosidl_typesupport_cpp
++    rosidl_typesupport_fastrtps_c rosidl_typesupport_fastrtps_cpp
++    rosidl_typesupport_introspection_c rosidl_typesupport_introspection_cpp)
++  option(DRDDS_BATCH_BINDINGS "Share one interpreter for C and C++ ROSIDL codegen" ON)
++  if(DRDDS_BATCH_BINDINGS AND CMAKE_GENERATOR STREQUAL "Unix Makefiles"
++     AND S10_COMPACT_UNITY AND CMAKE_VERSION VERSION_GREATER_EQUAL "3.22")
++    list(APPEND _dispatch_names rosidl_generator_c rosidl_generator_cpp)
++  endif()
++  foreach(_name IN LISTS _dispatch_names)
+     set(_file "${_name}_generate_interfaces.cmake")
+     set(_input "${${_name}_DIR}/${_file}")
+     if(NOT EXISTS "${_input}" OR NOT "${_name}:${_file}" IN_LIST _drdds_extensions
+-       OR NOT "${${_name}_BIN}" MATCHES "/drdds_tools/rosidl_typesupport_[a-z_]+[.]py$")
++       OR NOT "${${_name}_BIN}" MATCHES "/drdds_tools/${_name}[.]py$")
+       continue()
+     endif()
+     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_input}")
+@@ -174,7 +188,7 @@ if(DEFINED _drdds_extensions)
+   set(AMENT_EXTENSIONS_rosidl_generate_idl_interfaces "${_drdds_extensions}")
+   unset(_drdds_extensions)
+   option(DRDDS_ISOLATE_TYPESUPPORT_RULE "Keep one owner for Make's multi-output ROSIDL rule" ON)
+-  foreach(_lane IN ITEMS all cpp)
++  foreach(_lane IN ITEMS all cpp bindings)
+     foreach(_key IN ITEMS OUTPUT DEPENDS COMMAND TARGETS)
+       get_property(_${_key} DIRECTORY PROPERTY DRDDS_${_lane}_${_key})
+     endforeach()
+@@ -348,6 +362,10 @@ if(TARGET drdds_typesupport_codegen_all AND TARGET drdds__cpp AND
+   list(FILTER _c_files INCLUDE REGEX "[.]c$")
+   add_custom_target(drdds_c_headers DEPENDS ${_c_files})
+   add_dependencies(drdds_c_headers drdds__rosidl_generator_type_description)
++  get_property(_drdds_binding_targets DIRECTORY PROPERTY DRDDS_bindings_TARGETS)
++  if(TARGET drdds_typesupport_codegen_bindings AND "drdds__rosidl_generator_c" IN_LIST _drdds_binding_targets)
++    add_dependencies(drdds_c_headers drdds_typesupport_codegen_bindings)
++  endif()
+   add_dependencies(drdds__rosidl_generator_c drdds_c_headers)
+   # GNU Make otherwise waits for the C library to finish linking before
+   # compiling Fast RTPS C++ even after all generated headers are ready.
+diff --git a/src/drdds/s10-gen/generator.py.in b/src/drdds/s10-gen/generator.py.in
+index ab9982c..2df8262 100644
+--- a/src/drdds/s10-gen/generator.py.in
++++ b/src/drdds/s10-gen/generator.py.in
+@@ -65,6 +65,33 @@ if getattr(em, "__version__", None) == "3.3.4":
+     em.eval = eval_expression
+     em._exec = exec_statement
+ 
++    # The EmPy scanner above reuses token objects for identical templates.
++    # Cache only their static control structure. The interpreter pops the
++    # 'else' group, so hand out a new outer list on every evaluation.
++    _build = em.ControlToken.build
++
++    @functools.lru_cache(maxsize=2048)
++    def _branches(token, allowed):
++        return tuple(_build(token, allowed))
++
++    def _build_branches(self, allowed=None):
++        if self.type not in ("if", "for", "while"):
++            return _build(self, allowed)
++        return list(_branches(self, None if allowed is None else tuple(allowed)))
++
++    em.ControlToken.build = _build_branches
++
++    # Simple loop variables are single names. Keep the original tokenizer
++    # for unpacking, custom grammars, and malformed assignment targets.
++    _tokenize = em.Interpreter.tokenize
++    def _loop_target(self, name):
++        if isinstance(name, str) and self.ASSIGN_TOKEN_RE.pattern == r"[_a-zA-Z][_a-zA-Z0-9]*|\(|\)|,":
++            stripped = name.strip()
++            if stripped.isascii() and stripped.isidentifier():
++                return stripped
++        return _tokenize(self, name)
++    em.Interpreter.tokenize = _loop_target
++
+ # The type-description generator already parses each .idl. Share only the
+ # syntax trees in the current build tree. No generated C, Python or descriptor
+ # is reused. All downstream code generators retain their own validation.
+diff --git a/src/s10_control_core/headers.py b/src/s10_control_core/headers.py
+index b602855..71c67ee 100644
+--- a/src/s10_control_core/headers.py
++++ b/src/s10_control_core/headers.py
+@@ -52,6 +52,33 @@ if getattr(em, "__version__", None) == "3.3.4":
+     em.eval = eval_expression
+     em._exec = exec_statement
+ 
++    # The EmPy scanner above reuses token objects for identical templates.
++    # Cache only their static control structure. The interpreter pops the
++    # 'else' group, so hand out a new outer list on every evaluation.
++    _build = em.ControlToken.build
++
++    @functools.lru_cache(maxsize=2048)
++    def _branches(token, allowed):
++        return tuple(_build(token, allowed))
++
++    def _build_branches(self, allowed=None):
++        if self.type not in ("if", "for", "while"):
++            return _build(self, allowed)
++        return list(_branches(self, None if allowed is None else tuple(allowed)))
++
++    em.ControlToken.build = _build_branches
++
++    # Simple loop variables are single names. Keep the original tokenizer
++    # for unpacking, custom grammars, and malformed assignment targets.
++    _tokenize = em.Interpreter.tokenize
++    def _loop_target(self, name):
++        if isinstance(name, str) and self.ASSIGN_TOKEN_RE.pattern == r"[_a-zA-Z][_a-zA-Z0-9]*|\(|\)|,":
++            stripped = name.strip()
++            if stripped.isascii() and stripped.isidentifier():
++                return stripped
++        return _tokenize(self, name)
++    em.Interpreter.tokenize = _loop_target
++
+ 
+ def _drdds_enable_lalr():
+     import os
