@@ -1,2 +1,0 @@
-[0.314500] (s10_sdk_deploy) StdoutLine: {'line': b'[ 75%] Building CXX object CMakeFiles/rl_deploy.dir/main.cpp.o\n'}
-[21.582001] (s10_sdk_deploy) StdoutLine: {'line': b'[ 87%] Linking CXX executable rl_deploy\n'}

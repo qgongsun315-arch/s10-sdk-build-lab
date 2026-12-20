@@ -17,8 +17,8 @@ int main() {
     MotionStateFeedback fb;
     GamepadInterface pad(RobotName::S10);
     pad.SetMotionStateFeedback(&fb);
-    auto send=[&](int type,const json& items,int expect) {
-        json message={{"PatrolDevice",{{"Type",type},{"Command",1048578},{"Items",items}}}};
+    auto send=[&](int type,const json& items,int expect,int command=1048578) {
+        json message={{"PatrolDevice",{{"Type",type},{"Command",command},{"Items",items}}}};
         auto text=message.dump();
         DataInfo frame{};
         frame.ip="offline";
@@ -32,6 +32,9 @@ int main() {
             return;
         }
         auto response=json::parse(result).at("PatrolDevice");
+        require(response.at("Type")==type && response.at("Command")==command);
+        require(response.contains("Time") && response.at("Time").is_string());
+        if(expect==1) require(response.at("Items").at("ErrorMessage")=="Unknown command");
         require(response.at("Items").at("ErrorCode")==expect);
     };
     auto* state=pad.GetUserCommand();
@@ -51,5 +54,14 @@ int main() {
     require(state->forward_vel_scale==0.125f && state->side_vel_scale==-0.25f && state->turnning_vel_scale==0.0625f);
     send(1048577,{{"X",0.0}},2);
     send(0,json::object(),1);
+    send(1048676,json::object(),0,5);
+    send(1048676,json::object(),0,5);
+    send(1048676,json::object(),1,1048578);
+    send(1048577,json::object(),1,5);
+    send(1048581,json::object(),1,5);
+    fb.UpdateCurrentState(StandingUp);
+    send(1048581,{{"KeyList",json::array({"G12_KEY_A","invalid","G12_KEY_D"})}},0);
+    require(state->target_mode==JointDamping);
+    std::cout<<"PASS heartbeat, mismatched command IDs, envelope fields and ordered keys\n";
     std::cout<<"PASS 11 state/key cases, axis values, missing fields and unknown command\n";
 }

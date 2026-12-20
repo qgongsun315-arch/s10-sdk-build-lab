@@ -1,16 +1,17 @@
 diff --git a/src/S10_sdk_deploy/CMakeLists.txt b/src/S10_sdk_deploy/CMakeLists.txt
-index 0a60724..0dde5c6 100644
+index 0a60724..62d4d43 100644
 --- a/src/S10_sdk_deploy/CMakeLists.txt
 +++ b/src/S10_sdk_deploy/CMakeLists.txt
-@@ -1,6 +1,6 @@
+@@ -1,6 +1,7 @@
  cmake_minimum_required(VERSION 3.10)
++set(CMAKE_INSTALL_MESSAGE LAZY)
  
 -project(s10_sdk_deploy)
 +project(s10_sdk_deploy LANGUAGES CXX)
  
  # 设置C++标准
  set(CMAKE_CXX_STANDARD 17)
-@@ -23,10 +23,26 @@ if(BUILD_PLATFORM STREQUAL "arm")
+@@ -23,10 +24,26 @@ if(BUILD_PLATFORM STREQUAL "arm")
  endif()
  
  # 查找依赖包
@@ -40,7 +41,7 @@ index 0a60724..0dde5c6 100644
  
  set(THIRD_PARTY ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
  
-@@ -44,7 +60,7 @@ include_directories(
+@@ -44,7 +61,7 @@ include_directories(
  )
  
  # 子目录
@@ -49,18 +50,35 @@ index 0a60724..0dde5c6 100644
  
  # 运行时路径设置
  set(CMAKE_EXE_LINKER_FLAGS "-Wl,--disable-new-dtags")
-@@ -57,21 +73,28 @@ set(CMAKE_INSTALL_RPATH
+@@ -57,21 +74,46 @@ set(CMAKE_INSTALL_RPATH
    ../lib/onnxruntime/
  )
  
 -file(GLOB_RECURSE STATE_MACHINE_SRC "state_machine/*.c*")
--
--add_executable(rl_deploy main.cpp ${STATE_MACHINE_SRC})
 +if(_s10_native_ready)
 +  include("${_s10_install}")
 +else()
 +  find_package(s10_control_core REQUIRED)
 +endif()
++# If both generators share the build tree, validate the headers used by
++# the concurrent compilation before accepting their ABI. Rediscover only
++# when a generated input has actually changed.
++set(_s10_private "${CMAKE_BINARY_DIR}/../s10_control_core/private_include/drdds/msg")
++set(_s10_public "${CMAKE_BINARY_DIR}/../drdds/rosidl_generator_cpp/drdds/msg")
++if(IS_DIRECTORY "${_s10_private}" AND IS_DIRECTORY "${_s10_public}")
++  file(GLOB_RECURSE _s10_headers RELATIVE "${_s10_private}" "${_s10_private}/*.hpp")
++  foreach(_name IN LISTS _s10_headers)
++    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
++      "${_s10_private}/${_name}" "${_s10_public}/${_name}")
++    file(SHA256 "${_s10_private}/${_name}" _s10_a)
++    file(SHA256 "${_s10_public}/${_name}" _s10_b)
++    if(NOT _s10_a STREQUAL _s10_b)
++      message(FATAL_ERROR "drdds private header mismatch: ${_name}")
++    endif()
++  endforeach()
++endif()
+ 
+-add_executable(rl_deploy main.cpp ${STATE_MACHINE_SRC})
 +add_executable(rl_deploy run_policy/policy_gains.cpp)
 +target_link_libraries(rl_deploy s10_control_core::s10_archive)
 +target_compile_definitions(rl_deploy PRIVATE S10_SEPARATE_POLICY_GAINS)
@@ -87,7 +105,7 @@ index 0a60724..0dde5c6 100644
      onnxruntime
      -lpthread
      -lm
-@@ -81,7 +104,7 @@ if(BUILD_PLATFORM STREQUAL "arm")
+@@ -81,7 +123,7 @@ if(BUILD_PLATFORM STREQUAL "arm")
    )
  else()
    target_link_libraries(rl_deploy
@@ -96,7 +114,7 @@ index 0a60724..0dde5c6 100644
      onnxruntime
      -lpthread
      -lm
-@@ -92,8 +115,24 @@ else()
+@@ -92,8 +134,24 @@ else()
  endif()
  
  
@@ -113,6 +131,8 @@ index 0a60724..0dde5c6 100644
    DESTINATION lib/${PROJECT_NAME}
  )
  
+-ament_package()
+\ No newline at end of file
 +install(CODE [[
 +  if(_s10_had_always)
 +    set(ENV{CMAKE_INSTALL_ALWAYS} "${_s10_old_always}")
@@ -120,8 +140,7 @@ index 0a60724..0dde5c6 100644
 +    unset(ENV{CMAKE_INSTALL_ALWAYS})
 +  endif()
 +]])
- ament_package()
-\ No newline at end of file
++ament_package()
 diff --git a/src/S10_sdk_deploy/driver_build/battery.cpp b/src/S10_sdk_deploy/driver_build/battery.cpp
 new file mode 100644
 index 0000000..056b32e
@@ -194,6 +213,18 @@ index 0000000..7264176
 +}
 +}
 +#endif
+diff --git a/src/S10_sdk_deploy/driver_build/entry.cpp b/src/S10_sdk_deploy/driver_build/entry.cpp
+new file mode 100644
+index 0000000..574c264
+--- /dev/null
++++ b/src/S10_sdk_deploy/driver_build/entry.cpp
+@@ -0,0 +1,6 @@
++// The application body and its state statics remain in main.cpp.
++int RunS10Application();
++
++int main() {
++    return RunS10Application();
++}
 diff --git a/src/S10_sdk_deploy/driver_build/gamepad.cpp b/src/S10_sdk_deploy/driver_build/gamepad.cpp
 new file mode 100644
 index 0000000..0410ed6
@@ -270,6 +301,65 @@ index 0000000..aebacf8
 +#endif
 +}
 +}
+diff --git a/src/S10_sdk_deploy/driver_build/metrics.cpp b/src/S10_sdk_deploy/driver_build/metrics.cpp
+new file mode 100644
+index 0000000..b9a9ab7
+--- /dev/null
++++ b/src/S10_sdk_deploy/driver_build/metrics.cpp
+@@ -0,0 +1,10 @@
++#include <rclcpp/publisher.hpp>
++#include "default_publisher.hpp"
++
++#if RCLCPP_VERSION_MAJOR == 28 && !defined(S10_STOCK_CALLBACKS)
++#include <statistics_msgs/msg/metrics_message.hpp>
++namespace qw::drivers {
++template std::shared_ptr<rclcpp::Publisher<statistics_msgs::msg::MetricsMessage>>
++make_default_publisher<statistics_msgs::msg::MetricsMessage>(rclcpp::Node&, const std::string&, const rclcpp::QoS&);
++}
++#endif
+diff --git a/src/S10_sdk_deploy/driver_build/node.cpp b/src/S10_sdk_deploy/driver_build/node.cpp
+new file mode 100644
+index 0000000..644afd6
+--- /dev/null
++++ b/src/S10_sdk_deploy/driver_build/node.cpp
+@@ -0,0 +1,37 @@
++#include <rclcpp/executors.hpp>
++#include <rclcpp/node.hpp>
++namespace qw::drivers {
++void init_ros() { rclcpp::init(0, 0); }
++bool ros_ok() { return rclcpp::ok(); }
++void shutdown_ros() { rclcpp::shutdown(); }
++std::shared_ptr<rclcpp::Node> make_node() { return std::make_shared<rclcpp::Node>("rl_deploy"); }
++void spin_node(std::shared_ptr<rclcpp::Node> node) { rclcpp::spin(std::move(node)); }
++}
++
++namespace qw::drivers {
++void spin_some_node(std::shared_ptr<rclcpp::Node> node) { rclcpp::spin_some(std::move(node)); }
++}
++
++#include "default_publisher.hpp"
++#if RCLCPP_VERSION_MAJOR == 28 && !defined(S10_STOCK_CALLBACKS)
++namespace qw::drivers {
++std::shared_ptr<rclcpp::PublisherBase> register_default_publisher(
++    rclcpp::Node& node, const std::string& topic, const rclcpp::QoS& qos,
++    const rclcpp::PublisherFactory& factory, const rclcpp::PublisherOptions& options) {
++    auto ports = node.get_node_topics_interface();
++    const auto name = rclcpp::extend_name_with_sub_namespace(topic, node.get_sub_namespace());
++    const auto& overrides = options.qos_overriding_options;
++    if (overrides.get_policy_kinds().empty()) {
++        auto result = ports->create_publisher(name, factory, qos);
++        ports->add_publisher(result, options.callback_group);
++        return result;
++    }
++    auto configured = rclcpp::detail::declare_qos_parameters(
++        overrides, node, ports->resolve_topic_name(name), qos,
++        rclcpp::detail::PublisherQosParametersTraits{});
++    auto publisher = ports->create_publisher(name, factory, configured);
++    ports->add_publisher(publisher, options.callback_group);
++    return publisher;
++}
++}
++#endif
 diff --git a/src/S10_sdk_deploy/driver_build/parse.cpp b/src/S10_sdk_deploy/driver_build/parse.cpp
 new file mode 100644
 index 0000000..92b261a
@@ -339,12 +429,13 @@ index 0000000..17a9959
 +}
 diff --git a/src/S10_sdk_deploy/driver_build/publisher.cpp b/src/S10_sdk_deploy/driver_build/publisher.cpp
 new file mode 100644
-index 0000000..ea81acb
+index 0000000..88bae1b
 --- /dev/null
 +++ b/src/S10_sdk_deploy/driver_build/publisher.cpp
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,68 @@
 +#include <rclcpp/publisher.hpp>
 +#include "default_publisher.hpp"
++
 +#if RCLCPP_VERSION_MAJOR != 28 || defined(S10_STOCK_CALLBACKS)
 +#include <rclcpp/create_publisher.hpp>
 +#include <rclcpp/node_interfaces/node_parameters_interface.hpp>
@@ -360,14 +451,39 @@ index 0000000..ea81acb
 +std::shared_ptr<rclcpp::node_interfaces::NodeTopicsInterface>
 +topics(rclcpp::Node& node);
 +#endif
++#if RCLCPP_VERSION_MAJOR == 28 && !defined(S10_STOCK_CALLBACKS)
++void check_receiver_options(rclcpp::Node& node);
++// Default Jazzy node only. The full rclcpp factory still handles topic
++// registration, callbacks, QoS, post_init_setup and publisher lifetime.
++class JointDDS final : public rclcpp::Publisher<drdds::msg::JointsDataCmd> {
++public:
++    using Publisher::Publisher;
++    void send(const drdds::msg::JointsDataCmd& msg) {
++        if (this->intra_process_is_enabled_) {
++            throw std::logic_error("Enable S10_STOCK_CALLBACKS for intra-process communication");
++        }
++        this->do_inter_process_publish(msg);
++    }
++};
++#endif
 +struct JointPublisher {
++#if RCLCPP_VERSION_MAJOR == 28 && !defined(S10_STOCK_CALLBACKS)
++    std::shared_ptr<JointDDS> typed;
++#else
 +    rclcpp::Publisher<drdds::msg::JointsDataCmd>::SharedPtr typed;
++#endif
 +};
 +std::shared_ptr<JointPublisher> make_joint_publisher(const std::shared_ptr<rclcpp::Node>& node) {
 +    auto owner = std::make_shared<JointPublisher>();
 +#if RCLCPP_VERSION_MAJOR == 28 && !defined(S10_STOCK_CALLBACKS)
-+    owner->typed = make_default_publisher<drdds::msg::JointsDataCmd>(
-+        *node, "/JOINTS_CMD", rclcpp::QoS(10));
++    check_receiver_options(*node);
++    const rclcpp::PublisherOptions options{};
++    const auto factory = rclcpp::create_publisher_factory<
++        drdds::msg::JointsDataCmd, std::allocator<void>, JointDDS>(options);
++    auto registered = register_default_publisher(
++        *node, "/JOINTS_CMD", rclcpp::QoS(10), factory, options);
++    owner->typed = std::dynamic_pointer_cast<JointDDS>(registered);
++    if (!owner->typed) throw std::logic_error("Unexpected joint publisher type");
 +#else
 +    auto params=parameters(*node);
 +    auto ports=topics(*node);
@@ -378,7 +494,100 @@ index 0000000..ea81acb
 +}
 +void publish_joint_command(const std::shared_ptr<JointPublisher>& publisher,
 +                           const drdds::msg::JointsDataCmd& msg) {
++#if RCLCPP_VERSION_MAJOR == 28 && !defined(S10_STOCK_CALLBACKS)
++    publisher->typed->send(msg);
++#else
 +    publisher->typed->publish(msg);
++#endif
++}
++}
+diff --git a/src/S10_sdk_deploy/driver_build/replies.cpp b/src/S10_sdk_deploy/driver_build/replies.cpp
+new file mode 100644
+index 0000000..5620012
+--- /dev/null
++++ b/src/S10_sdk_deploy/driver_build/replies.cpp
+@@ -0,0 +1,50 @@
++#define S10_GAMEPAD_PROTOCOL_ONLY 1
++#include <climits>
++#include <cstring>
++#include "s10_drivers.h"
++using namespace types;
++#include "user_command_interface.h"
++using namespace interface;
++#include "gamepad_interface.hpp"
++std::string GamepadInterface::buildResponse(const CmdInfo& cmd_info, const int& errorCode, std::string errorMsg) {
++    std::string res;
++    json document;
++
++    JSONRootToBroker(cmd_info.type, cmd_info.command, document, true);
++
++    document["PatrolDevice"]["Items"]["ErrorCode"] = errorCode;
++
++    if (!errorMsg.empty()) {
++        document["PatrolDevice"]["Items"]["ErrorMessage"] = errorMsg;
++    }
++
++    res = qw::drivers::dump_reply(document);
++    return res;
++}
++
++bool GamepadInterface::ParseData(const DataInfo& dataInfo, std::string& response) {
++    int type = 0, command = 0;
++    bool ret = false;
++
++    mHeartbeat_->isConntected_ = true;
++    mHeartbeat_->lastHeartbeatTime_ = std::chrono::steady_clock::now();
++
++    json document;
++    json items;
++
++    ret = ParseJson(dataInfo.buffer, dataInfo.len, document, type, command, items);
++    if (!ret) {
++        response = "JSON format parsing failed";
++        return false;
++    }
++
++    CmdInfo cmd_info;
++    cmd_info.ip = dataInfo.ip;
++    cmd_info.port = dataInfo.port;
++    cmd_info.fromType = dataInfo.fromType;
++    cmd_info.type = type;
++    cmd_info.command = command;
++
++    dispatchCommand(items, response, cmd_info);
++    return true;
++}
+diff --git a/src/S10_sdk_deploy/driver_build/rl_factory.cpp b/src/S10_sdk_deploy/driver_build/rl_factory.cpp
+new file mode 100644
+index 0000000..6e0ddd0
+--- /dev/null
++++ b/src/S10_sdk_deploy/driver_build/rl_factory.cpp
+@@ -0,0 +1,27 @@
++#define S10_LIGHT_MAIN 1
++#include "state_base.h"
++#include "quadruped_wheel/rl_control_state.hpp"
++
++namespace qw::drivers {
++std::shared_ptr<StateBase> create_rl(const RobotName& name, const std::shared_ptr<ControllerData>& data) {
++    return std::make_shared<RLControlState>(name, "rl_control", data);
++}
++}
++
++#include "keyboard_interface.hpp"
++namespace qw::drivers {
++std::shared_ptr<interface::UserCommandInterface> create_keyboard(RobotName name) {
++    return std::make_shared<KeyboardInterface>(name);
++}
++}
++
++#include "quadruped_wheel/standup_state.hpp"
++#include "quadruped_wheel/liedown_state.hpp"
++namespace qw::drivers {
++std::shared_ptr<StateBase> make_standup_state(const RobotName& name, const char* label, const std::shared_ptr<ControllerData>& data) {
++    return std::make_shared<StandUpState>(name, label, data);
++}
++std::shared_ptr<StateBase> make_liedown_state(const RobotName& name, const char* label, const std::shared_ptr<ControllerData>& data) {
++    return std::make_shared<LieDownState>(name, label, data);
 +}
 +}
 diff --git a/src/S10_sdk_deploy/driver_build/robot.cpp b/src/S10_sdk_deploy/driver_build/robot.cpp
@@ -462,11 +671,10 @@ index 0000000..aeebb5e
 +}
 diff --git a/src/S10_sdk_deploy/driver_build/statistics.cpp b/src/S10_sdk_deploy/driver_build/statistics.cpp
 new file mode 100644
-index 0000000..370ec3d
+index 0000000..9dcca5e
 --- /dev/null
 +++ b/src/S10_sdk_deploy/driver_build/statistics.cpp
-@@ -0,0 +1,82 @@
-+#include <rclcpp/executors.hpp>
+@@ -0,0 +1,62 @@
 +#include <rclcpp/node.hpp>
 +#include <rclcpp/version.h>
 +#if RCLCPP_VERSION_MAJOR == 28 && !defined(S10_STOCK_CALLBACKS)
@@ -476,26 +684,16 @@ index 0000000..370ec3d
 +#include "default_publisher.hpp"
 +
 +#if RCLCPP_VERSION_MAJOR == 28 && !defined(S10_STOCK_CALLBACKS)
++#include <statistics_msgs/msg/metrics_message.hpp>
 +namespace qw::drivers {
-+std::shared_ptr<rclcpp::PublisherBase> register_default_publisher(
-+    rclcpp::Node& node, const std::string& topic, const rclcpp::QoS& qos,
-+    const rclcpp::PublisherFactory& factory, const rclcpp::PublisherOptions& options) {
-+    auto ports = node.get_node_topics_interface();
-+    const auto name = rclcpp::extend_name_with_sub_namespace(topic, node.get_sub_namespace());
-+    const auto& overrides = options.qos_overriding_options;
-+    if (overrides.get_policy_kinds().empty()) {
-+        auto result = ports->create_publisher(name, factory, qos);
-+        ports->add_publisher(result, options.callback_group);
-+        return result;
-+    }
-+    auto configured = rclcpp::detail::declare_qos_parameters(
-+        overrides, node, ports->resolve_topic_name(name), qos,
-+        rclcpp::detail::PublisherQosParametersTraits{});
-+    auto publisher = ports->create_publisher(name, factory, configured);
-+    ports->add_publisher(publisher, options.callback_group);
-+    return publisher;
++extern template std::shared_ptr<rclcpp::Publisher<statistics_msgs::msg::MetricsMessage>>
++make_default_publisher<statistics_msgs::msg::MetricsMessage>(rclcpp::Node&, const std::string&, const rclcpp::QoS&);
 +}
++#endif
 +
++
++#if RCLCPP_VERSION_MAJOR == 28 && !defined(S10_STOCK_CALLBACKS)
++namespace qw::drivers {
 +std::shared_ptr<ReceiverStats> make_stats(rclcpp::Node& node, const rclcpp::SubscriptionOptions& options) {
 +    if (!rclcpp::detail::resolve_enable_topic_statistics(options, *node.get_node_base_interface())) {
 +        return {};
@@ -538,15 +736,6 @@ index 0000000..370ec3d
 +std::shared_ptr<rclcpp::node_interfaces::NodeTopicsInterface>
 +topics(rclcpp::Node& node) { return node.get_node_topics_interface(); }
 +#endif
-+void init_ros() { rclcpp::init(0, 0); }
-+bool ros_ok() { return rclcpp::ok(); }
-+void shutdown_ros() { rclcpp::shutdown(); }
-+std::shared_ptr<rclcpp::Node> make_node() { return std::make_shared<rclcpp::Node>("rl_deploy"); }
-+void spin_node(std::shared_ptr<rclcpp::Node> node) { rclcpp::spin(std::move(node)); }
-+}
-+
-+namespace qw::drivers {
-+void spin_some_node(std::shared_ptr<rclcpp::Node> node) { rclcpp::spin_some(std::move(node)); }
 +}
 diff --git a/src/S10_sdk_deploy/driver_build/sub_battery.hpp b/src/S10_sdk_deploy/driver_build/sub_battery.hpp
 new file mode 100644
@@ -1138,10 +1327,10 @@ index 589e886..af18b92 100644
      {"G20_KEY_L1", KeyCode::L1},
      {"G20_KEY_L2", KeyCode::L2},
 diff --git a/src/S10_sdk_deploy/interface/user_command/gamepad_interface.hpp b/src/S10_sdk_deploy/interface/user_command/gamepad_interface.hpp
-index d43c8f4..b13530d 100644
+index d43c8f4..a92f634 100644
 --- a/src/S10_sdk_deploy/interface/user_command/gamepad_interface.hpp
 +++ b/src/S10_sdk_deploy/interface/user_command/gamepad_interface.hpp
-@@ -35,6 +35,21 @@
+@@ -35,31 +35,26 @@
  #include "user_command_interface.h"
  
  using json = nlohmann::json;
@@ -1163,9 +1352,82 @@ index d43c8f4..b13530d 100644
  
  class GamepadInterface : public UserCommandInterface {
  public:
-@@ -273,6 +288,11 @@ private:
+     GamepadInterface(RobotName robot_name) : UserCommandInterface(robot_name) {
+         mHeartbeat_ = std::make_unique<Heartbeat>();
+-
+-        // 实际手柄设备使用 M系列 ProductID(0x0010) 作为 Type 高位
+-        constexpr uint32_t kCA9BasicType = (CA9TypeHigh << 16) | BasicTypeLow;   // 1048676
+-        constexpr uint32_t kCA9MotionType = (CA9TypeHigh << 16) | MotionTypeLow; // 1048577
+-        constexpr uint32_t kCA9SDKType   = (CA9TypeHigh << 16) | SDKTypeLow;     // 1048581
+-
+-        // === 心跳 === type=1048676, command=5
+-        mHandleMap_[kCA9BasicType][kCmdHeartbeat] = std::bind(
+-            &GamepadInterface::Handle_Heartbeat, this, std::placeholders::_1,
+-            std::placeholders::_2, std::placeholders::_3);
+-
+-        // === 摇杆(轴指令) === type=1048577(运动模块), command=1048578
+-        mHandleMap_[kCA9MotionType][kCmdSteer] = std::bind(
+-            &GamepadInterface::Handle_Steer, this, std::placeholders::_1,
+-            std::placeholders::_2, std::placeholders::_3);
+-
+-        // === 按键 === type=1048581(SDK模块), command=1048578
+-        mHandleMap_[kCA9SDKType][kCmdSteer] = std::bind(
+-            &GamepadInterface::Handle_Key, this, std::placeholders::_1,
+-            std::placeholders::_2, std::placeholders::_3);
+     }
  
-     std::unordered_map<int, std::unordered_map<int, HANDLE_FUNC>> mHandleMap_;
+     ~GamepadInterface() {}
+@@ -170,6 +165,9 @@ public:
+         return true;
+     }
+ 
++#ifdef S10_SPLIT_DRIVERS
++    bool ParseData(const DataInfo& dataInfo, std::string& response);
++#else
+     bool ParseData(const DataInfo& dataInfo, std::string& response) {
+         int type = 0, command = 0;
+         bool ret = false;
+@@ -193,15 +191,10 @@ public:
+         cmd_info.type = type;
+         cmd_info.command = command;
+ 
+-        if (mHandleMap_[type][command]) {
+-            mHandleMap_[type][command](items, response, cmd_info);
+-        } else {
+-            // std::cout << "[CMD] Unknown command from " << cmd_info.ip
+-            //           << " Type=" << type << " Command=" << command << std::endl;
+-            response = buildResponse(cmd_info, 1, "Unknown command");
+-        }
++        dispatchCommand(items, response, cmd_info);
+         return true;
+     }
++#endif
+ 
+     /**
+      * @brief 打包协议头（与实际手柄设备协议对齐）
+@@ -269,10 +262,28 @@ public:
+ private:
+     std::unique_ptr<Heartbeat> mHeartbeat_;
+ 
+-    using HANDLE_FUNC = std::function<void(json& item, std::string& res, const CmdInfo& cmd_info)>;
+-
+-    std::unordered_map<int, std::unordered_map<int, HANDLE_FUNC>> mHandleMap_;
++    // The device has exactly three command pairs. Keep unknown inputs
++    // out of shared mutable state and do not conflate the two steer IDs.
++    void dispatchCommand(json& items, std::string& response, const CmdInfo& cmd) {
++        constexpr int basic = (CA9TypeHigh << 16) | BasicTypeLow;
++        constexpr int motion = (CA9TypeHigh << 16) | MotionTypeLow;
++        constexpr int sdk = (CA9TypeHigh << 16) | SDKTypeLow;
++        if (cmd.type == basic && cmd.command == static_cast<int>(kCmdHeartbeat)) {
++            Handle_Heartbeat(items, response, cmd);
++        } else if (cmd.type == motion && cmd.command == static_cast<int>(kCmdSteer)) {
++            Handle_Steer(items, response, cmd);
++        } else if (cmd.type == sdk && cmd.command == static_cast<int>(kCmdSteer)) {
++            Handle_Key(items, response, cmd);
++        } else {
++            response = buildResponse(cmd, 1, "Unknown command");
++        }
++    }
  
 +#ifdef S10_SPLIT_DRIVERS
 +    bool ParseJson(const char* buf, int len, json& document, int& type, int& command, json& items) {
@@ -1175,7 +1437,7 @@ index d43c8f4..b13530d 100644
      bool ParseJson(const char* buf, int len, json& document, int& type, int& command, json& items) {
          if (!buf || len == 0) return false;
  
-@@ -306,6 +326,7 @@ private:
+@@ -306,19 +317,22 @@ private:
          }
          return true;
      }
@@ -1183,7 +1445,28 @@ index d43c8f4..b13530d 100644
  
      void JSONRootToBroker(const int& type, const int& command, json& root, bool isNew = false) {
          if (isNew) {
-@@ -331,7 +352,11 @@ private:
+             root = json::object();
+-            root["PatrolDevice"] = {
+-                {"Items", json::object()}, {"Type", type}, {"Command", command}, {"Time", getCurrentDateTime()}};
+-        } else {
+-            root["PatrolDevice"]["Type"] = type;
+-            root["PatrolDevice"]["Command"] = command;
+-            root["PatrolDevice"]["Time"] = getCurrentDateTime();
++            root["PatrolDevice"]["Items"] = json::object();
+         }
++        auto& device = root["PatrolDevice"];
++        device["Type"] = type;
++        device["Command"] = command;
++        device["Time"] = getCurrentDateTime();
+     }
+ 
++#ifdef S10_SPLIT_DRIVERS
++    std::string buildResponse(const CmdInfo& cmd_info, const int& errorCode, std::string errorMsg = "");
++#else
+     std::string buildResponse(const CmdInfo& cmd_info, const int& errorCode, std::string errorMsg = "") {
+         std::string res;
+         json document;
+@@ -331,10 +345,15 @@ private:
              document["PatrolDevice"]["Items"]["ErrorMessage"] = errorMsg;
          }
  
@@ -1195,8 +1478,41 @@ index d43c8f4..b13530d 100644
          return res;
      }
  
-@@ -415,21 +440,21 @@ private:
-                         KeyCode code = keyMap[keyStr];
++#endif
+     void Handle_Heartbeat(json& items, std::string& res, const CmdInfo& cmd_info) {
+         NetInfo netInfo;
+         netInfo.ip = cmd_info.ip;
+@@ -393,12 +412,15 @@ private:
+         }
+     }
+ 
+-    void Handle_Key(json& items, std::string& res, const CmdInfo& cmd_info) {
+-        static std::unordered_map<std::string, KeyCode> keyMap = {{"G12_KEY_C", KeyCode::L1},
+-                                                                  {"G12_KEY_A", KeyCode::L2},
+-                                                                  {"G12_KEY_B", KeyCode::R1},
+-                                                                  {"G12_KEY_D", KeyCode::R2}};
++    static KeyCode keyCodeFor(const std::string& key) {
++        if (key == "G12_KEY_C") return KeyCode::L1;
++        if (key == "G12_KEY_A") return KeyCode::L2;
++        if (key == "G12_KEY_B") return KeyCode::R1;
++        if (key == "G12_KEY_D") return KeyCode::R2;
++        return KeyCode::UNKNOWN;
++    }
+ 
++    void Handle_Key(json& items, std::string& res, const CmdInfo& cmd_info) {
+         if (items.contains("KeyList") && items["KeyList"].is_array()) {
+             std::cout << "[CMD] Key from " << cmd_info.ip << " keys=[";
+             for (size_t i = 0; i < items["KeyList"].size(); i++) {
+@@ -409,27 +431,25 @@ private:
+ 
+             for (const auto& key : items["KeyList"]) {
+                 if (key.is_string()) {
+-                    std::string keyStr = key.get<std::string>();
+-
+-                    if (keyMap.count(keyStr)) {
+-                        KeyCode code = keyMap[keyStr];
++                    const KeyCode code = keyCodeFor(key.get<std::string>());
++                    if (code != KeyCode::UNKNOWN) {
                          switch (code) {
                              case KeyCode::L1:
 -                                if (msfb_->GetCurrentState() == RobotMotionState::WaitingForStand 
@@ -1239,7 +1555,7 @@ index 774cd3a..c263abd 100644
  using namespace types;
  
 diff --git a/src/S10_sdk_deploy/main.cpp b/src/S10_sdk_deploy/main.cpp
-index ebc459a..66e4a7d 100644
+index ebc459a..951b4c8 100644
 --- a/src/S10_sdk_deploy/main.cpp
 +++ b/src/S10_sdk_deploy/main.cpp
 @@ -1,3 +1,6 @@
@@ -1249,9 +1565,16 @@ index ebc459a..66e4a7d 100644
  #include "quadruped_wheel/qw_state_machine.hpp"
  
  #ifdef USE_SIMULATION
-@@ -13,7 +16,11 @@ MotionStateFeedback StateBase::msfb_ = MotionStateFeedback();
+@@ -11,9 +14,17 @@
+ using namespace types;
+ MotionStateFeedback StateBase::msfb_ = MotionStateFeedback();
  
- int main(){
+-int main(){
++#ifdef S10_DETACHED_ENTRY
++int RunS10Application() {
++#else
++int main() {
++#endif
      std::cout << "State Machine Start Running" << std::endl;
 +#ifdef S10_SPLIT_DRIVERS
 +    ::qw::drivers::init_ros();
@@ -1261,7 +1584,7 @@ index ebc459a..66e4a7d 100644
      //KeyBoard control
      std::shared_ptr<StateMachineBase> fsm = std::make_shared<qw::QwStateMachine>(RobotName::S10, RemoteCommandType::kKeyBoard);
      //Gamepad control (UDP)
-@@ -25,6 +32,10 @@ int main(){
+@@ -25,6 +36,10 @@ int main(){
      fsm->Run();
      fsm->Stop();
  
@@ -1342,7 +1665,7 @@ index e8c9da3..772aff6 100644
  using namespace types;
  
 diff --git a/src/S10_sdk_deploy/run_policy/s10_policy_runner.hpp b/src/S10_sdk_deploy/run_policy/s10_policy_runner.hpp
-index b32fe3d..13c3f0a 100644
+index b32fe3d..01b55b1 100644
 --- a/src/S10_sdk_deploy/run_policy/s10_policy_runner.hpp
 +++ b/src/S10_sdk_deploy/run_policy/s10_policy_runner.hpp
 @@ -13,6 +13,7 @@
@@ -1365,14 +1688,68 @@ index b32fe3d..13c3f0a 100644
          
          robot2policy_idx = generate_permutation(robot_order, policy_order);
          policy2robot_idx = generate_permutation(policy_order, robot_order);
+@@ -144,21 +146,17 @@ public:
+         const std::vector<std::string>& to, 
+         int default_index = 0) 
+     {
+-        std::unordered_map<std::string, int> idx_map;
+-        for (int i = 0; i < from.size(); ++i) {
+-            idx_map[from[i]] = i;
+-        }
+-
+-        std::vector<int> perm;
+-        for (const auto& name : to) {
+-            auto it = idx_map.find(name);
+-            if (it != idx_map.end()) {
+-                perm.push_back(it->second);
+-            } else {
+-                perm.push_back(default_index);  // 如果找不到，就填默认值
++        // The two 16-element orderings are resolved once at startup.
++        // Reverse lookup retains the last occurrence of a repeated name.
++        std::vector<int> perm(to.size(), default_index);
++        for (std::size_t i = 0; i < to.size(); ++i) {
++            for (std::size_t j = from.size(); j > 0; --j) {
++                if (to[i] == from[j - 1]) {
++                    perm[i] = static_cast<int>(j - 1);
++                    break;
++                }
+             }
+         }
+-
+         return perm;
+     }
+ 
 diff --git a/src/S10_sdk_deploy/state_machine/quadruped_wheel/qw_state_machine.hpp b/src/S10_sdk_deploy/state_machine/quadruped_wheel/qw_state_machine.hpp
-index 2417904..5d8c7f9 100644
+index 2417904..83e6bb8 100644
 --- a/src/S10_sdk_deploy/state_machine/quadruped_wheel/qw_state_machine.hpp
 +++ b/src/S10_sdk_deploy/state_machine/quadruped_wheel/qw_state_machine.hpp
-@@ -18,9 +18,13 @@
+@@ -13,14 +13,36 @@
+ #include "state_base.h"
+ #include "state_machine_base.h"
+ #include "quadruped_wheel/idle_state.hpp"
++#ifndef S10_SPLIT_DRIVERS
+ #include "quadruped_wheel/standup_state.hpp"
++#endif
+ #include "quadruped_wheel/joint_damping_state.hpp"
++#ifdef S10_SPLIT_DRIVERS
++namespace qw::drivers {
++std::shared_ptr<StateBase> make_standup_state(const RobotName& name, const char* label, const std::shared_ptr<ControllerData>& data);
++std::shared_ptr<StateBase> make_liedown_state(const RobotName& name, const char* label, const std::shared_ptr<ControllerData>& data);
++std::shared_ptr<StateBase> create_rl(const RobotName&, const std::shared_ptr<ControllerData>&);
++}
++#else
  #include "quadruped_wheel/rl_control_state.hpp"
++#endif
++#ifndef S10_SPLIT_DRIVERS
  #include "quadruped_wheel/liedown_state.hpp"
++#endif
++#ifdef S10_SPLIT_DRIVERS
++namespace qw::drivers {
++std::shared_ptr<interface::UserCommandInterface> create_keyboard(RobotName name);
++}
++#else
  #include "keyboard_interface.hpp"
++#endif
 +#ifdef S10_SPLIT_DRIVERS
 +#include "s10_drivers.h"
 +#else
@@ -1383,9 +1760,15 @@ index 2417904..5d8c7f9 100644
  
  namespace qw{
  class QwStateMachine : public StateMachineBase{
-@@ -48,12 +52,20 @@ public:
+@@ -46,14 +68,26 @@ public:
+ 
+     void Start(){
          if(remote_cmd_type_ == RemoteCommandType::kKeyBoard){
++#ifdef S10_SPLIT_DRIVERS
++            uc_ptr_ = drivers::create_keyboard(robot_name_);
++#else
              uc_ptr_ = std::make_shared<KeyboardInterface>(robot_name_);
++#endif
          }else if(remote_cmd_type_ == RemoteCommandType::kGamepad){
 +#ifdef S10_SPLIT_DRIVERS
 +            uc_ptr_ = drivers::make_pad(robot_name_, udp_server_);
@@ -1404,7 +1787,7 @@ index 2417904..5d8c7f9 100644
          }else{
              std::cerr << "error user command interface! " << std::endl;
              exit(0);
-@@ -62,17 +74,25 @@ public:
+@@ -62,17 +96,25 @@ public:
  
          if(robot_name_ == RobotName::S10){
     
@@ -1430,6 +1813,29 @@ index 2417904..5d8c7f9 100644
          }
  
          std::shared_ptr<ControllerData> data_ptr = std::make_shared<ControllerData>();
+@@ -85,10 +127,22 @@ public:
+         sc_ptr_->SetUserCommandDataSource(uc_ptr_);
+ 
+         idle_controller_ = std::make_shared<IdleState>(robot_name_, "idle_state", data_ptr);
++#ifdef S10_SPLIT_DRIVERS
++        standup_controller_ = drivers::make_standup_state(robot_name_, "standup_state", data_ptr);
++#else
+         standup_controller_ = std::make_shared<StandUpState>(robot_name_, "standup_state", data_ptr);
++#endif
++#ifdef S10_SPLIT_DRIVERS
++        rl_controller_ = drivers::create_rl(robot_name_, data_ptr);
++#else
+         rl_controller_ = std::make_shared<RLControlState>(robot_name_, "rl_control", data_ptr);
++#endif
+         joint_damping_controller_ = std::make_shared<JointDampingState>(robot_name_, "joint_damping", data_ptr);
++#ifdef S10_SPLIT_DRIVERS
++        liedown_controller_ = drivers::make_liedown_state(robot_name_, "liedown_state", data_ptr);
++#else
+         liedown_controller_ = std::make_shared<LieDownState>(robot_name_, "liedown_state", data_ptr);
++#endif
+ 
+         current_controller_ = idle_controller_;
+         current_state_name_ = kIdle;
 diff --git a/src/S10_sdk_deploy/state_machine/quadruped_wheel/rl_control_state.hpp b/src/S10_sdk_deploy/state_machine/quadruped_wheel/rl_control_state.hpp
 index 313e7ac..745b4d5 100644
 --- a/src/S10_sdk_deploy/state_machine/quadruped_wheel/rl_control_state.hpp
@@ -1513,18 +1919,46 @@ index dc8ed52..2b818c4 100644
                  ri_ptr_->RefreshRobotData();
  
 diff --git a/src/drdds/CMakeLists.txt b/src/drdds/CMakeLists.txt
-index e9b9e23..fca71d7 100755
+index e9b9e23..992b7e7 100755
 --- a/src/drdds/CMakeLists.txt
 +++ b/src/drdds/CMakeLists.txt
-@@ -19,7 +19,40 @@ if(POLICY CMP0148)
+@@ -1,6 +1,26 @@
+ cmake_minimum_required(VERSION 3.5)
++set(CMAKE_INSTALL_MESSAGE LAZY)
+ project(drdds)
+ 
++# Smaller builders have fewer slots for concurrent template-heavy objects.
++# Use the same grouping policy for both packages. This changes no compile flags.
++set(_s10_compact_default OFF)
++if("$ENV{ROS_DISTRO}" STREQUAL "jazzy" AND CMAKE_VERSION VERSION_GREATER_EQUAL "3.18"
++   AND "$ENV{CMAKE_BUILD_PARALLEL_LEVEL}" MATCHES "^[1-9][0-9]*$"
++   AND "$ENV{CMAKE_BUILD_PARALLEL_LEVEL}" LESS 12)
++  set(_s10_compact_default ON)
++endif()
++option(S10_COMPACT_UNITY "Share headers in moderate-parallelism builds" ${_s10_compact_default})
++
++
++# Leave headroom for latency-sensitive C++ control units when colcon is
++# building both packages. Keep the original per-workspace compiler budget.
++if(CMAKE_GENERATOR MATCHES "^Ninja" AND NOT DEFINED CMAKE_JOB_POOL_COMPILE
++   AND "$ENV{CMAKE_BUILD_PARALLEL_LEVEL}" MATCHES "^[1-9][0-9]*$"
++   AND "$ENV{CMAKE_BUILD_PARALLEL_LEVEL}" GREATER_EQUAL 12)
++  set_property(GLOBAL APPEND PROPERTY JOB_POOLS s10_rosidl=6)
++  set(CMAKE_JOB_POOL_COMPILE s10_rosidl)
++endif()
+ # Default to C99
+ if(NOT CMAKE_C_STANDARD)
+   set(CMAKE_C_STANDARD 99)
+@@ -19,7 +39,41 @@ if(POLICY CMP0148)
    cmake_policy(SET CMP0148 OLD)
  endif()
  
 +
 +if("$ENV{CMAKE_BUILD_PARALLEL_LEVEL}" MATCHES "^[1-9][0-9]*$" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
 +  set(_budget "python3;-S;${CMAKE_CURRENT_SOURCE_DIR}/slots.py;${CMAKE_BINARY_DIR}/..;$ENV{CMAKE_BUILD_PARALLEL_LEVEL}")
-+  set(CMAKE_C_COMPILER_LAUNCHER "${_budget}")
-+  set(CMAKE_CXX_COMPILER_LAUNCHER "${_budget}")
++  foreach(_lang C CXX)
++    list(PREPEND CMAKE_${_lang}_COMPILER_LAUNCHER ${_budget})
++  endforeach()
 +endif()
 +# Native Jazzy's ament only requires a Python3::Interpreter target here.
 +# Use its preferred unversioned Python when the user has not selected
@@ -1557,7 +1991,7 @@ index e9b9e23..fca71d7 100755
  find_package(rosidl_default_generators REQUIRED)
  find_package(geometry_msgs REQUIRED)
  find_package(std_msgs REQUIRED)
-@@ -31,12 +64,294 @@ list(TRANSFORM MSG_FILES PREPEND "msg/")
+@@ -31,12 +85,302 @@ list(TRANSFORM MSG_FILES PREPEND "msg/")
  file(GLOB_RECURSE SRV_FILES RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/srv" "srv/*.srv")
  list(TRANSFORM SRV_FILES PREPEND "srv/")
  
@@ -1582,6 +2016,9 @@ index e9b9e23..fca71d7 100755
 +    configure_file("${_py_dir_saved}/rosidl_generator_py_generate_interfaces.cmake"
 +                   "${rosidl_generator_py_DIR}/rosidl_generator_py_generate_interfaces.cmake" COPYONLY)
 +    file(WRITE "${rosidl_generator_py_DIR}/custom_command.cmake" "${_py_recipe}")
++    file(APPEND "${rosidl_generator_py_DIR}/custom_command.cmake" [=[
++include("${CMAKE_SOURCE_DIR}/s10-gen/metadata.cmake")
++]=])
 +  endif()
 +endif()
 +# Group only the recognized Jazzy typesupport generators. Keep the stock
@@ -1686,7 +2123,8 @@ index e9b9e23..fca71d7 100755
 +    endif()
 +    get_target_property(files "${target}" SOURCES)
 +    # Explicit C++ specializations must precede their first reference.
-+    if("${target}" STREQUAL "drdds__rosidl_typesupport_introspection_cpp")
++    if("${target}" STREQUAL "drdds__rosidl_typesupport_introspection_cpp" OR
++       (S10_COMPACT_UNITY AND "${target}" STREQUAL "drdds__rosidl_typesupport_fastrtps_cpp"))
 +      set(_leaf "")
 +      set(_middle "")
 +      set(_root "")
@@ -1748,9 +2186,13 @@ index e9b9e23..fca71d7 100755
 +        endif()
 +      elseif("${target}" STREQUAL "drdds__rosidl_generator_py")
 +        # Only CPython conversion units, never separate extension entrypoints.
-+        # Share Python and NumPy headers across up to 11 conversions.
++        # Each group shares CPython and NumPy declarations.
 +        if(stem MATCHES "^_.*_s[.]c$")
-+          math(EXPR batch "${index} / 11")
++          if(S10_COMPACT_UNITY)
++            math(EXPR batch "${index} / 21")
++          else()
++            math(EXPR batch "${index} / 11")
++          endif()
 +          set_source_files_properties("${f}" PROPERTIES UNITY_GROUP "py_${batch}")
 +          math(EXPR index "${index} + 1")
 +        endif()
@@ -1910,10 +2352,10 @@ index 0000000..f95aa1d
 +endif()
 diff --git a/src/drdds/s10-gen/generator.py.in b/src/drdds/s10-gen/generator.py.in
 new file mode 100644
-index 0000000..7bf946a
+index 0000000..ab9982c
 --- /dev/null
 +++ b/src/drdds/s10-gen/generator.py.in
-@@ -0,0 +1,158 @@
+@@ -0,0 +1,165 @@
 +# Keep the original ROS generator entry point and arguments. Do not install
 +# this script. Its two caches are only alive for this one Python process.
 +import functools
@@ -1930,6 +2372,13 @@ index 0000000..7bf946a
 +sys.path[0] = os.path.dirname(entry)
 +
 +import em
++
++# The batch driver runs multiple entry points in the very same interpreter.
++# Register wrappers once per memo file, not once per backend.
++if getattr(em, '_drdds_batch_root', None) == os.path.dirname(__file__):
++    runpy.run_path(entry, run_name="__main__")
++    raise SystemExit(0)
++em._drdds_batch_root = os.path.dirname(__file__)
 +
 +if getattr(em, "__version__", None) == "3.3.4":
 +    original_parse = em.Interpreter.parse
@@ -2098,6 +2547,35 @@ index 0000000..494eaa9
 +    set(${_generator}_BIN "${_launcher}")
 +  endforeach()
 +endif()
+diff --git a/src/drdds/s10-gen/metadata.cmake b/src/drdds/s10-gen/metadata.cmake
+new file mode 100644
+index 0000000..1351e37
+--- /dev/null
++++ b/src/drdds/s10-gen/metadata.cmake
+@@ -0,0 +1,23 @@
++
++# In an ordinary (non-symlink) Jazzy build, keep the upstream manual target,
++# but schedule metadata via the actual generated Python sources and setup file.
++if(TARGET ament_cmake_python_build_drdds_egg AND TARGET ament_cmake_python_copy_drdds
++   AND NOT AMENT_CMAKE_SYMLINK_INSTALL AND _generated_py_files AND NOT EXISTS "${CMAKE_SOURCE_DIR}/setup.cfg"
++   AND NOT DEFINED ENV{COLCON_PYTHON_EXECUTABLE})
++  set(_s10_stage "${CMAKE_BINARY_DIR}/ament_cmake_python/drdds")
++  set(_s10_egg "")
++  foreach(item PKG-INFO SOURCES.txt dependency_links.txt top_level.txt)
++    list(APPEND _s10_egg "${_s10_stage}/drdds.egg-info/${item}")
++  endforeach()
++  set_property(TARGET ament_cmake_python_build_drdds_egg PROPERTY EXCLUDE_FROM_ALL TRUE)
++  add_custom_command(OUTPUT ${_s10_egg}
++    COMMAND "${CMAKE_COMMAND}" -E copy_directory
++      "${CMAKE_BINARY_DIR}/rosidl_generator_py/drdds" "${_s10_stage}/drdds"
++    COMMAND Python3::Interpreter setup.py egg_info
++    WORKING_DIRECTORY "${_s10_stage}"
++    DEPENDS ${_generated_py_files} "${_s10_stage}/setup.py" "${CMAKE_SOURCE_DIR}/package.xml"
++      "${CMAKE_CURRENT_LIST_FILE}" "${Python3_EXECUTABLE}"
++    VERBATIM)
++  add_custom_target(s10_python_metadata ALL DEPENDS ${_s10_egg})
++  add_dependencies(s10_python_metadata drdds__py)
++endif()
 diff --git a/src/drdds/s10-gen/python-module/FindPython3.cmake b/src/drdds/s10-gen/python-module/FindPython3.cmake
 new file mode 100644
 index 0000000..63ad099
@@ -2142,13 +2620,14 @@ index 0000000..7edadf1
 +endif()
 diff --git a/src/drdds/slots.py b/src/drdds/slots.py
 new file mode 100644
-index 0000000..fb1f6b5
+index 0000000..70fd929
 --- /dev/null
 +++ b/src/drdds/slots.py
-@@ -0,0 +1,15 @@
+@@ -0,0 +1,16 @@
 +"""Bound concurrent compiler invocations across sibling colcon builds."""
 +import fcntl, os, sys, time
-+count = int(sys.argv[2])
++budget = os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL", "")
++count = int(budget if budget.isdecimal() and int(budget) else sys.argv[2])
 +if count < 1:
 +    raise ValueError('invalid job budget')
 +fd = os.open(os.path.join(sys.argv[1], '.s10-compiler-slots'), os.O_CREAT | os.O_RDWR, 0o600)
@@ -2160,16 +2639,28 @@ index 0000000..fb1f6b5
 +        except BlockingIOError:
 +            continue
 +        os.execvp(sys.argv[3],sys.argv[3:])
-+    time.sleep(0.0005)
++    time.sleep(0.010 if count <= 4 else (0.002 if count < 12 else 0.0005))
 diff --git a/src/s10_control_core/CMakeLists.txt b/src/s10_control_core/CMakeLists.txt
 new file mode 100644
-index 0000000..ff8cb6c
+index 0000000..89371ae
 --- /dev/null
 +++ b/src/s10_control_core/CMakeLists.txt
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,238 @@
 +cmake_minimum_required(VERSION 3.10)
++set(CMAKE_INSTALL_MESSAGE LAZY)
 +
 +project(s10_control_core LANGUAGES CXX)
++
++# Smaller builders have fewer slots for concurrent template-heavy objects.
++# Use the same grouping policy for both packages. This changes no compile flags.
++set(_s10_compact_default OFF)
++if("$ENV{ROS_DISTRO}" STREQUAL "jazzy" AND CMAKE_VERSION VERSION_GREATER_EQUAL "3.18"
++   AND "$ENV{CMAKE_BUILD_PARALLEL_LEVEL}" MATCHES "^[1-9][0-9]*$"
++   AND "$ENV{CMAKE_BUILD_PARALLEL_LEVEL}" LESS 12)
++  set(_s10_compact_default ON)
++endif()
++option(S10_COMPACT_UNITY "Share headers in moderate-parallelism builds" ${_s10_compact_default})
++
 +
 +# 设置C++标准
 +set(CMAKE_CXX_STANDARD 17)
@@ -2195,8 +2686,9 @@ index 0000000..ff8cb6c
 +
 +if("$ENV{CMAKE_BUILD_PARALLEL_LEVEL}" MATCHES "^[1-9][0-9]*$" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
 +  set(_budget "python3;-S;${CMAKE_CURRENT_SOURCE_DIR}/slots.py;${CMAKE_BINARY_DIR}/..;$ENV{CMAKE_BUILD_PARALLEL_LEVEL}")
-+  set(CMAKE_C_COMPILER_LAUNCHER "${_budget}")
-+  set(CMAKE_CXX_COMPILER_LAUNCHER "${_budget}")
++  foreach(_lang C CXX)
++    list(PREPEND CMAKE_${_lang}_COMPILER_LAUNCHER ${_budget})
++  endforeach()
 +endif()
 +include("${CMAKE_CURRENT_SOURCE_DIR}/../s10_control_core/interpreter.cmake")
 +find_package(ament_cmake_core REQUIRED)
@@ -2254,17 +2746,51 @@ index 0000000..ff8cb6c
 +)
 +file(GLOB_RECURSE STATE_MACHINE_SRC CONFIGURE_DEPENDS "${S}/state_machine/*.c*")
 +
-+# Make the large main TU schedulable alongside the independent gamepad build.
++# With compact grouping the two publisher instantiations share a single
++# translation unit. Place them in the message-dependent object target.
++set(_s10_metrics_front "${S}/driver_build/metrics.cpp")
++set(_s10_metrics_main "")
++if(S10_COMPACT_UNITY AND NOT S10_STOCK_CALLBACKS AND CMAKE_VERSION VERSION_GREATER_EQUAL "3.18")
++  set(_s10_metrics_front "")
++  set(_s10_metrics_main "${S}/driver_build/metrics.cpp")
++endif()
++# Compile the four independent header families concurrently on small
++# machines. Keep the split layout for the other profiles and stock callbacks.
++option(S10_STOCK_CALLBACKS "Use Node::create_subscription for non-default node options" OFF)
++set(_s10_quad_default OFF)
++if("$ENV{CMAKE_BUILD_PARALLEL_LEVEL}" MATCHES "^[1-4]$" AND "$ENV{ROS_DISTRO}" STREQUAL "jazzy")
++  set(_s10_quad_default ON)
++endif()
++option(S10_FOUR_WAY "Consolidate control units for limited CPU budgets" ${_s10_quad_default})
++set(_s10_node_front ${S}/driver_build/statistics.cpp ${S}/driver_build/node.cpp)
++set(_s10_node_main "")
++set(_s10_entry "")
++if(S10_FOUR_WAY AND S10_COMPACT_UNITY AND NOT S10_STOCK_CALLBACKS
++   AND CMAKE_VERSION VERSION_GREATER_EQUAL "3.18" AND "$ENV{ROS_DISTRO}" STREQUAL "jazzy")
++  set(_s10_quad ON)
++  set(_s10_node_main ${_s10_node_front})
++  set(_s10_node_front "")
++  set(_s10_entry ${S}/driver_build/entry.cpp)
++endif()
 +add_library(s10_front OBJECT
-+  ${S}/driver_build/statistics.cpp
++  ${_s10_node_front}
++  ${_s10_metrics_front}
++  ${S}/driver_build/rl_factory.cpp
++  ${S}/driver_build/replies.cpp
 +  ${S}/driver_build/gamepad.cpp
 +  ${S}/main.cpp
 +  ${S}/driver_build/parse.cpp
-+  ${S}/driver_build/policy.cpp
 +  ${STATE_MACHINE_SRC}
++  ${S}/driver_build/policy.cpp
++  ${_s10_entry}
 +)
++if(_s10_quad)
++  # A tiny separate executable entry keeps the policy implementation
++  # available to consumers of the archive that supply their own main().
++  set_source_files_properties(${S}/driver_build/entry.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
++  set_target_properties(s10_front PROPERTIES UNITY_BUILD_CODE_BEFORE_INCLUDE "#define S10_DETACHED_ENTRY 1")
++endif()
 +target_include_directories(s10_front PRIVATE ${S}/driver_build ${CMAKE_CURRENT_BINARY_DIR}/private_include)
-+option(S10_STOCK_CALLBACKS "Use Node::create_subscription for non-default node options" OFF)
 +if(S10_STOCK_CALLBACKS)
 +  target_compile_definitions(s10_front PRIVATE S10_STOCK_CALLBACKS)
 +endif()
@@ -2273,7 +2799,9 @@ index 0000000..ff8cb6c
 +ament_target_dependencies(s10_front rclcpp std_msgs)
 +target_compile_definitions(s10_front PRIVATE S10_SEPARATE_POLICY_GAINS)
 +add_library(s10_main_object OBJECT
++  ${_s10_node_main}
 +  ${S}/driver_build/publisher.cpp
++  ${_s10_metrics_main}
 +  ${S}/driver_build/robot.cpp
 +  ${S}/driver_build/command.cpp
 +  ${S}/driver_build/keys.cpp
@@ -2282,7 +2810,6 @@ index 0000000..ff8cb6c
 +  ${S}/driver_build/joint.cpp
 +)
 +target_include_directories(s10_main_object PRIVATE ${S}/driver_build ${CMAKE_CURRENT_BINARY_DIR}/private_include)
-+option(S10_STOCK_CALLBACKS "Use Node::create_subscription for non-default node options" OFF)
 +if(S10_STOCK_CALLBACKS)
 +  target_compile_definitions(s10_main_object PRIVATE S10_STOCK_CALLBACKS)
 +endif()
@@ -2298,7 +2825,22 @@ index 0000000..ff8cb6c
 +endif()
 +add_library(s10_archive STATIC $<TARGET_OBJECTS:s10_front> $<TARGET_OBJECTS:s10_main_object>)
 +set_target_properties(s10_archive PROPERTIES OUTPUT_NAME s10_control)
++install(CODE [[
++  set(_s10_had_always FALSE)
++  if(DEFINED ENV{CMAKE_INSTALL_ALWAYS})
++    set(_s10_had_always TRUE)
++    set(_s10_old_always "$ENV{CMAKE_INSTALL_ALWAYS}")
++  endif()
++  set(ENV{CMAKE_INSTALL_ALWAYS} 1)
++]])
 +install(TARGETS s10_archive interface EXPORT coreTargets ARCHIVE DESTINATION lib)
++install(CODE [[
++  if(_s10_had_always)
++    set(ENV{CMAKE_INSTALL_ALWAYS} "${_s10_old_always}")
++  else()
++    unset(ENV{CMAKE_INSTALL_ALWAYS})
++  endif()
++]])
 +ament_export_targets(coreTargets HAS_LIBRARY_TARGET)
 +ament_export_dependencies(rclcpp std_msgs)
 +
@@ -2316,6 +2858,31 @@ index 0000000..ff8cb6c
 +  set_target_properties(s10_front PROPERTIES UNITY_BUILD ON UNITY_BUILD_MODE GROUP)
 +  set_source_files_properties(${S}/main.cpp ${S}/state_machine/parameters/s10_control_parameters.cpp
 +                              PROPERTIES UNITY_GROUP control)
++endif()
++
++# Keep the gamepad-only class definitions away from the Eigen-based state
++# code. Never combine callback specializations with alternative node options.
++if(S10_COMPACT_UNITY AND NOT S10_STOCK_CALLBACKS AND CMAKE_VERSION VERSION_GREATER_EQUAL "3.18")
++  set_source_files_properties(${S}/driver_build/rl_factory.cpp PROPERTIES UNITY_GROUP control)
++  set_source_files_properties(${S}/driver_build/gamepad.cpp ${S}/driver_build/replies.cpp
++                              PROPERTIES UNITY_GROUP pad)
++  set_source_files_properties(${S}/driver_build/statistics.cpp ${S}/driver_build/node.cpp
++                              PROPERTIES UNITY_GROUP ros)
++  set_source_files_properties(${S}/driver_build/publisher.cpp ${S}/driver_build/metrics.cpp
++                              PROPERTIES UNITY_GROUP typed_pubs)
++endif()
++
++# Keep policy.cpp last in the control group, so its scalar helpers and
++# ONNX definitions do not leak into the state machine's earlier headers.
++# Keep the statistics extern declaration before the explicit instantiation.
++if(_s10_quad)
++  set_source_files_properties(${S}/driver_build/parse.cpp PROPERTIES UNITY_GROUP pad)
++  set_source_files_properties(${S}/driver_build/policy.cpp PROPERTIES UNITY_GROUP control)
++  set_source_files_properties(${_s10_node_main} PROPERTIES UNITY_GROUP typed_pubs)
++  set_source_files_properties(
++    ${S}/driver_build/robot.cpp ${S}/driver_build/command.cpp ${S}/driver_build/keys.cpp
++    ${S}/driver_build/joint.cpp ${S}/driver_build/sensors.cpp ${S}/driver_build/battery.cpp
++    PROPERTIES UNITY_GROUP hardware)
 +endif()
 diff --git a/src/s10_control_core/headers.py b/src/s10_control_core/headers.py
 new file mode 100644
@@ -2437,7 +3004,7 @@ index 0000000..b602855
 +generate_cpp(str(arg_file))
 diff --git a/src/s10_control_core/interpreter.cmake b/src/s10_control_core/interpreter.cmake
 new file mode 100644
-index 0000000..7a20756
+index 0000000..acf6ad5
 --- /dev/null
 +++ b/src/s10_control_core/interpreter.cmake
 @@ -0,0 +1,26 @@
@@ -2450,7 +3017,7 @@ index 0000000..7a20756
 +   AND NOT DEFINED ENV{VIRTUAL_ENV} AND NOT DEFINED ENV{CONDA_PREFIX})
 +  find_program(_s10_python NAMES python3)
 +  if(_s10_python STREQUAL "/usr/bin/python3")
-+    execute_process(COMMAND "${_s10_python}" -c
++    execute_process(COMMAND "${_s10_python}" -S -c
 +      "import sys; print('.'.join(map(str,sys.version_info[:3])))"
 +      OUTPUT_VARIABLE _s10_version OUTPUT_STRIP_TRAILING_WHITESPACE
 +      RESULT_VARIABLE _s10_status)
@@ -2537,13 +3104,14 @@ index 0000000..c945803
 +endif()
 diff --git a/src/s10_control_core/slots.py b/src/s10_control_core/slots.py
 new file mode 100644
-index 0000000..4ddcba4
+index 0000000..b35c144
 --- /dev/null
 +++ b/src/s10_control_core/slots.py
-@@ -0,0 +1,15 @@
+@@ -0,0 +1,16 @@
 +"""Bound concurrent compiler invocations across sibling colcon builds."""
 +import fcntl, os, sys, time
-+count = int(sys.argv[2])
++budget = os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL", "")
++count = int(budget if budget.isdecimal() and int(budget) else sys.argv[2])
 +if count < 1:
 +    raise ValueError('invalid job budget')
 +fd = os.open(os.path.join(sys.argv[1], '.s10-compiler-slots'), os.O_CREAT | os.O_RDWR, 0o600)
@@ -2555,13 +3123,13 @@ index 0000000..4ddcba4
 +        except BlockingIOError:
 +            continue
 +        os.execvp(sys.argv[3],sys.argv[3:])
-+    time.sleep(0.004)
++    time.sleep(0.002 if count < 12 else 0.004)
 diff --git a/src/s10_control_core/targets.cmake b/src/s10_control_core/targets.cmake
 new file mode 100644
-index 0000000..48cdeec
+index 0000000..ba83318
 --- /dev/null
 +++ b/src/s10_control_core/targets.cmake
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,69 @@
 +# Re-expose the exact native imported targets already resolved in this build.
 +# Only the final gains/link target uses this same-workspace shortcut.
 +# Normal consumers and different ROS prefixes keep find_package.
@@ -2614,6 +3182,20 @@ index 0000000..48cdeec
 +  string(APPEND _header "set(_s10_check [==[${_check}]==])\nforeach(_file IN LISTS _s10_check)\n  if(NOT EXISTS \"\${_file}\")\n    return()\n  endif()\nendforeach()\n")
 +  string(APPEND _header "if(NOT \"\$ENV{RMW_IMPLEMENTATION}\" STREQUAL [==[$ENV{RMW_IMPLEMENTATION}]==] OR NOT CMAKE_CXX_COMPILER_VERSION STREQUAL [==[${CMAKE_CXX_COMPILER_VERSION}]==])\n  return()\nendif()\n")
 +  string(APPEND _header "set(_s10_install [==[${CMAKE_INSTALL_PREFIX}/share/s10_control_core/cmake/coreTargetsExport.cmake]==])\nif(NOT EXISTS \"\${_s10_install}\")\n  return()\nendif()\n")
++  if(NOT EXISTS "${rclcpp_DIR}/rclcppConfig.cmake")
++    return()
++  endif()
++  file(SHA256 "${rclcpp_DIR}/rclcppConfig.cmake" _s10_rcl_id)
++  string(APPEND _header "set(_s10_expected [==[${CMAKE_INSTALL_PREFIX}]==])\n")
++  string(APPEND _header "get_filename_component(_s10_root \"\${CMAKE_INSTALL_PREFIX}\" DIRECTORY)\n")
++  string(APPEND _header "if(NOT \"\${_s10_root}/s10_control_core\" STREQUAL _s10_expected OR NOT EXISTS [==[${rclcpp_DIR}/rclcppConfig.cmake]==])\n  return()\nendif()\n")
++  string(APPEND _header "file(SHA256 [==[${rclcpp_DIR}/rclcppConfig.cmake]==] _s10_current)\nif(NOT _s10_current STREQUAL [==[${_s10_rcl_id}]==])\n  return()\nendif()\n")
++  foreach(_env AMENT_PREFIX_PATH CMAKE_PREFIX_PATH)
++    string(APPEND _header "set(_s10_input \"\$ENV{${_env}}\")\n")
++    string(APPEND _header "string(REPLACE \"\${_s10_root}/drdds:\" \"\" _s10_input \"\${_s10_input}\")\n")
++    string(APPEND _header "string(REPLACE \"\${_s10_root}/s10_control_core:\" \"\" _s10_input \"\${_s10_input}\")\n")
++    string(APPEND _header "if(NOT _s10_input STREQUAL [==[$ENV{${_env}}]==])\n  return()\nendif()\n")
++  endforeach()
 +  file(CONFIGURE OUTPUT "${_dest}" CONTENT "${_header}${_fragment}set(_s10_native_ready TRUE)\n" @ONLY)
 +endfunction()
 +s10_native_targets()

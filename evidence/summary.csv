@@ -1,7 +1,0 @@
-name,mode,full_s,incremental_s,approx_sdk_object_window_s,drdds_reported_s,full_compile_jobs,incremental_compile_jobs
-opt1,tuned,5.1374,0.6707,4.2866,4.41,29,1
-opt2,tuned,5.6766,0.6317,4.8218,4.45,29,1
-opt3,tuned,5.9475,0.7613,5.0745,4.91,29,1
-ref1,stock,32.5764,22.1204,21.7478,9.43,219,1
-ref2,stock,31.0948,22.0412,22.2631,7.78,219,1
-ref3,stock,30.1718,21.5304,21.4896,7.65,219,1

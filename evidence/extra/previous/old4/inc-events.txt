@@ -1,2 +1,0 @@
-[0.272816] (s10_sdk_deploy) StdoutLine: {'line': b'[ 50%] Building CXX object CMakeFiles/rl_deploy.dir/run_policy/policy_gains.cpp.o\n'}
-[0.283188] (s10_sdk_deploy) StdoutLine: {'line': b'[100%] Linking CXX executable rl_deploy\n'}

@@ -22,8 +22,10 @@ if mode=='tuned':
     assert Path('src/s10_control_core/CMakeLists.txt').is_file(), 'Patch not applied'
 arch={'x86_64':'x86','aarch64':'arm'}[platform.machine()]
 args=['colcon','build','--packages-up-to','s10_sdk_deploy','--cmake-args','-DBUILD_PLATFORM='+arch]
+if os.getenv("V9_PROFILE") == "release":
+    args.append('-DCMAKE_BUILD_TYPE=Release')
 record=dict(arch=arch,distro=os.environ['ROS_DISTRO'],name=name,mode=mode,argv=args,
-            cpus=sorted(os.sched_getaffinity(0)),flags={k:os.environ.get(k) for k in ['CCACHE_DISABLE','MAKEFLAGS','CMAKE_BUILD_PARALLEL_LEVEL']},
+            cpus=sorted(os.sched_getaffinity(0)),flags={k:os.environ.get(k) for k in ['CCACHE_DISABLE','MAKEFLAGS','CMAKE_BUILD_PARALLEL_LEVEL','CXXFLAGS','CFLAGS','CMAKE_GENERATOR','V9_PROFILE','PYTHONHASHSEED']},
             compiler=sp.check_output(['g++','--version'],text=True).splitlines()[0])
 def build(stage):
     with open(stage+'.log','w') as f:
@@ -40,6 +42,9 @@ def build(stage):
     log=Path('log/latest_build/events.log')
     lines=[l for l in log.read_text().splitlines() if 'StdoutLine:' in l and any(s in l for s in ['Building ','Linking ','Finished ','Configuring done'])]
     Path(stage+'-events.txt').write_text('\n'.join(lines)+'\n')
+    if mode=='tuned':
+        for archive,loc in [('libs10_control.a',''),('libinterface.a','interface')]:
+            assert (Path('build/s10_control_core')/loc/archive).read_bytes()==(Path('install/s10_control_core/lib')/archive).read_bytes()
     record[stage]=dict(seconds=duration,rl_sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),objects=sum('Building ' in l for l in lines))
     Path('metrics.json').write_text(json.dumps(record,indent=2))
 build('full')
